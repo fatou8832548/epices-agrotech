@@ -15,6 +15,7 @@ export default function ResultScreen() {
     name?: string;
     scientificName?: string;
     keyInfo?: string;
+    fruitSlug?: string;
   }>();
 
   const name = params.name || 'Produit inconnu';
@@ -33,7 +34,7 @@ export default function ResultScreen() {
           <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Retour" style={styles.backButton}>
             <SymbolView
               tintColor="#1b8a2a"
-              name={{ ios: 'chevron.left', android: 'arrow_back', web: 'chevron-left' }}
+              name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
               size={22}
             />
           </TouchableOpacity>
@@ -77,9 +78,13 @@ export default function ResultScreen() {
 
           <PrimaryButton
             title="Voir les produits possibles"
-            onPress={() => router.push({ pathname: '/home/products', params: { name } })}
+            disabled={!params.fruitSlug}
+            onPress={() => router.push({ pathname: '/home/products', params: { slug: params.fruitSlug } })}
             style={styles.primaryButton}
           />
+          {!params.fruitSlug ? (
+            <ThemedText style={styles.notInCatalog}>Ce fruit n'est pas encore dans notre catalogue</ThemedText>
+          ) : null}
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
@@ -170,6 +175,7 @@ const styles = StyleSheet.create({
     color: '#333',
     lineHeight: 20,
   },
+  notInCatalog: { marginTop: Spacing.two, color: '#666', textAlign: 'center' },
   primaryButton: {
     marginTop: Spacing.four,
     width: '100%',

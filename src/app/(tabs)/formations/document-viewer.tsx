@@ -16,7 +16,7 @@ export default function DocumentViewerScreen() {
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Retour" style={styles.backButton}>
-            <SymbolView tintColor="#1b8a2a" name={{ ios: 'chevron.left', android: 'arrow_back', web: 'chevron-left' }} size={20} />
+            <SymbolView tintColor="#1b8a2a" name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }} size={20} />
           </TouchableOpacity>
           <ThemedText style={styles.headerTitle} numberOfLines={1}>
             {title || 'Document'}
@@ -62,6 +62,6 @@ const styles = StyleSheet.create({
   },
   headerTitle: { flex: 1, color: '#1b8a2a', fontSize: 18, fontWeight: '700' },
   webview: { flex: 1, width: '100%' },
-  loadingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff' },
+  loadingOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff' },
   emptyText: { color: '#666', textAlign: 'center', marginTop: Spacing.four },
 });

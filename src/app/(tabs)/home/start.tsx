@@ -1,62 +1,53 @@
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { GhostButton } from '@/components/ui/ghost-button';
-import { PrimaryButton } from '@/components/ui/primary-button';
-import { BottomTabInset, Spacing } from '@/constants/theme';
-import { File, UploadType } from 'expo-file-system';
 import { Image as ExpoImage } from 'expo-image';
-import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 
-async function detectProduct(imageUri: string, apiUrl: string) {
-  // Downscale the photo first: large camera photos slow down the upload and
-  // the AI's response time. 1024px on the longest side is plenty for identification.
-  const resized = await ImageManipulator.manipulateAsync(imageUri, [{ resize: { width: 1024 } }], {
-    compress: 0.6,
-    format: ImageManipulator.SaveFormat.JPEG,
-  });
+import { ThemedText } from '@/components/themed-text';
+import { GhostButton } from '@/components/ui/ghost-button';
+import { PrimaryButton } from '@/components/ui/primary-button';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { BottomTabInset, Brand, Spacing } from '@/constants/theme';
+import { ICON } from '@/constants/icons';
+import { ScanError, scanImage, type ScanResult } from '@/lib/api/scan';
+import { errorMessage } from '@/lib/errors';
 
-  // Upload the photo to the AI scan server for real fruit detection.
-  // Expo SDK 57's built-in fetch/FormData no longer accepts the legacy
-  // React Native { uri, name, type } part shape, so we upload via
-  // expo-file-system's File.upload (multipart) instead.
-  const file = new File(resized.uri);
-  const result = await file.upload(apiUrl, {
-    uploadType: UploadType.MULTIPART,
-    fieldName: 'file',
-    mimeType: 'image/jpeg',
-  });
-
-  if (result.status < 200 || result.status >= 300) {
-    if (result.status === 429) {
-      throw new Error("Quota quotidien de l'IA atteint. Réessaie plus tard ou demain.");
-    }
-    throw new Error(`Détection IA indisponible (${result.status})`);
-  }
-
-  return JSON.parse(result.body) as {
-    name: string;
-    scientificName?: string;
-    confidence?: number;
-    keyInfo?: string[];
-  };
-}
+const TIPS = [
+  'Photographie le fruit en pleine lumière, sans flash.',
+  'Cadre un seul type de fruit, bien visible et net.',
+  'Évite les arrière-plans encombrés.',
+  'Rapproche-toi : le fruit doit remplir la moitié de la photo.',
+];
 
 export default function StartScreen() {
   const router = useRouter();
   const [image, setImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<{
-    name: string;
-    scientificName?: string;
-    confidence?: number;
-    keyInfo?: string[];
-  } | null>(null);
+  const [result, setResult] = useState<ScanResult | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const runDetect = async (uri: string) => {
+    setResult(null);
+    setFailure(null);
+    setLoading(true);
+    try {
+      setResult(await scanImage(uri));
+    } catch (e) {
+      setFailure(e instanceof ScanError ? e.message : errorMessage(e, "L'analyse a échoué, réessaie."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePicked = (res: ImagePicker.ImagePickerResult) => {
+    if (!res.canceled && res.assets?.length) {
+      const uri = res.assets[0].uri;
+      setImage(uri);
+      void runDetect(uri);
+    }
+  };
 
   const pickGallery = async () => {
     try {
@@ -65,14 +56,8 @@ export default function StartScreen() {
         Alert.alert('Permission refusée', "L'accès à la galerie est nécessaire pour choisir une photo.");
         return;
       }
-      const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.8, base64: false });
-      if (!res.canceled && res.assets && res.assets.length) {
-        const uri = res.assets[0].uri;
-        setImage(uri);
-        runDetect(uri);
-      }
-    } catch (e) {
-      console.warn('pickGallery failed', e);
+      handlePicked(await ImagePicker.launchImageLibraryAsync({ quality: 0.8, base64: false }));
+    } catch {
       Alert.alert('Erreur', "Impossible d'ouvrir la galerie.");
     }
   };
@@ -84,42 +69,10 @@ export default function StartScreen() {
         Alert.alert('Permission refusée', "L'accès à la caméra est nécessaire pour prendre une photo.");
         return;
       }
-      const res = await ImagePicker.launchCameraAsync({ quality: 0.8, base64: false });
-      if (!res.canceled && res.assets && res.assets.length) {
-        const uri = res.assets[0].uri;
-        setImage(uri);
-        runDetect(uri);
-      }
-    } catch (e) {
-      console.warn('takePhoto failed', e);
+      handlePicked(await ImagePicker.launchCameraAsync({ quality: 0.8, base64: false }));
+    } catch {
       Alert.alert('Erreur', "Impossible d'ouvrir la caméra.");
     }
-  };
-
-  const runDetect = async (uri: string) => {
-    setResult(null);
-    setLoading(true);
-    const apiUrl = process.env.EXPO_PUBLIC_SCAN_API_URL;
-    if (!apiUrl) {
-      setResult({ name: "Serveur IA non configuré (EXPO_PUBLIC_SCAN_API_URL)", confidence: 0 });
-      setLoading(false);
-      return;
-    }
-    try {
-      const r = await detectProduct(uri, apiUrl);
-      setResult({
-        name: r.name ?? 'Produit inconnu',
-        scientificName: r.scientificName ?? '',
-        confidence: r.confidence ?? 0,
-        keyInfo: r.keyInfo ?? [],
-      });
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      console.warn('detectProduct failed', message);
-      Alert.alert('Détection impossible', message);
-      setResult({ name: 'Erreur de détection', confidence: 0 });
-    }
-    setLoading(false);
   };
 
   const confirmResult = () => {
@@ -129,26 +82,17 @@ export default function StartScreen() {
       params: {
         image,
         name: result.name,
-        scientificName: result.scientificName ?? '',
-        keyInfo: JSON.stringify(result.keyInfo ?? []),
+        scientificName: result.scientific_name ?? '',
+        keyInfo: JSON.stringify(result.key_info ?? []),
+        fruitSlug: result.fruit?.slug ?? '',
       },
     });
   };
 
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Retour" style={styles.backButton}>
-            <SymbolView
-              tintColor="#1b8a2a"
-              name={{ ios: 'chevron.left', android: 'arrow_back', web: 'chevron-left' }}
-              size={22}
-            />
-          </TouchableOpacity>
-          <ThemedText style={styles.headerTitle}>Identifier la matière première</ThemedText>
-        </View>
-
+    <Screen style={{ paddingBottom: BottomTabInset }}>
+      <ScreenHeader title="Identifier la matière première" />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: Spacing.six }}>
         <ThemedText style={styles.subtitle}>
           Prenez une photo de votre matière première pour découvrir les produits que vous pouvez réaliser
         </ThemedText>
@@ -157,11 +101,7 @@ export default function StartScreen() {
           {image ? (
             <ExpoImage source={image} style={styles.heroImage} contentFit="cover" />
           ) : (
-            <SymbolView
-              tintColor="#666"
-              name={{ ios: 'photo.on.rectangle.angled', android: 'photo_camera', web: 'camera' }}
-              size={48}
-            />
+            <SymbolView tintColor="#666" name={ICON.gallery} size={48} />
           )}
           <View style={[styles.corner, styles.cornerTopLeft]} />
           <View style={[styles.corner, styles.cornerTopRight]} />
@@ -171,64 +111,43 @@ export default function StartScreen() {
 
         <View style={styles.cameraButtonRow}>
           <TouchableOpacity onPress={takePhoto} style={styles.cameraButton} accessibilityLabel="Prendre une photo">
-            <SymbolView
-              tintColor="#fff"
-              name={{ ios: 'camera.fill', android: 'photo_camera', web: 'camera' }}
-              size={32}
-            />
+            <SymbolView tintColor="#fff" name={ICON.camera} size={32} />
           </TouchableOpacity>
         </View>
 
         <View style={styles.actionsRow}>
-          <GhostButton
-            title="Galerie"
-            onPress={pickGallery}
-            style={styles.actionBtn}
-            icon={{ ios: 'photo.on.rectangle', android: 'photo_library', web: 'image' }}
-          />
-          <GhostButton
-            title="Conseils"
-            onPress={() => {}}
-            style={styles.actionBtn}
-            icon={{ ios: 'lightbulb.fill', android: 'lightbulb', web: 'lightbulb' }}
-          />
+          <GhostButton title="Galerie" onPress={pickGallery} style={styles.actionBtn} icon={ICON.gallery} />
+          <GhostButton title="Conseils" onPress={() => Alert.alert('Conseils photo', TIPS.map((t) => `• ${t}`).join('\n'))} style={styles.actionBtn} icon={ICON.tip} />
         </View>
-
-        {image ? (
-          <PrimaryButton
-            title="OK"
-            onPress={confirmResult}
-            disabled={loading || !result}
-            style={styles.okButton}
-          />
-        ) : null}
 
         <View style={styles.resultArea}>
           {loading ? (
-            <View style={{ alignItems: 'center' }}>
-              <ActivityIndicator />
+            <View style={{ alignItems: 'center', gap: Spacing.two }}>
+              <ActivityIndicator color={Brand.green} />
               <ThemedText style={styles.hint}>Analyse en cours…</ThemedText>
             </View>
+          ) : failure ? (
+            <View style={{ alignItems: 'center', gap: Spacing.two }}>
+              <ThemedText style={styles.failure}>{failure}</ThemedText>
+              {image ? <GhostButton title="Réessayer" onPress={() => runDetect(image)} style={{ width: 180 }} /> : null}
+            </View>
           ) : result ? (
-            <View>
+            <View style={{ alignItems: 'center' }}>
               <ThemedText type="title" style={styles.resultTitle}>{result.name}</ThemedText>
-              <ThemedText>Confiance: {Math.round((result.confidence ?? 0) * 100)}%</ThemedText>
+              <ThemedText>Confiance : {Math.round((result.confidence ?? 0) * 100)}%</ThemedText>
             </View>
           ) : (
             <ThemedText style={styles.hint}>Aucune détection pour l'instant</ThemedText>
           )}
         </View>
-      </SafeAreaView>
-    </ThemedView>
+
+        {image ? <PrimaryButton title="OK" onPress={confirmResult} disabled={loading || !result} style={styles.okButton} /> : null}
+      </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#ffffff' },
-  safeArea: { flex: 1, width: '100%', paddingHorizontal: Spacing.four, paddingBottom: BottomTabInset },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginTop: Spacing.two },
-  backButton: { padding: Spacing.one, marginRight: Spacing.one },
-  headerTitle: { color: '#1b8a2a', fontSize: 20, fontWeight: '700', flexShrink: 1 },
   subtitle: { marginTop: Spacing.two, color: '#333', textAlign: 'center' },
   heroFrame: {
     marginTop: Spacing.four,
@@ -240,15 +159,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    position: 'relative',
   },
   heroImage: { width: '100%', height: '100%' },
-  corner: {
-    position: 'absolute',
-    width: 28,
-    height: 28,
-    borderColor: '#1b8a2a',
-  },
+  corner: { position: 'absolute', width: 28, height: 28, borderColor: Brand.green },
   cornerTopLeft: { top: 12, left: 12, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 8 },
   cornerTopRight: { top: 12, right: 12, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 8 },
   cornerBottomLeft: { bottom: 12, left: 12, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 8 },
@@ -258,7 +171,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#1b8a2a',
+    backgroundColor: Brand.green,
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 3,
@@ -271,4 +184,5 @@ const styles = StyleSheet.create({
   resultArea: { marginTop: Spacing.four, alignItems: 'center' },
   resultTitle: { fontSize: 22, lineHeight: 26 },
   hint: { color: '#666' },
+  failure: { color: Brand.danger, textAlign: 'center' },
 });

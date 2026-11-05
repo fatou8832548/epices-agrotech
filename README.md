@@ -1,56 +1,24 @@
-# Welcome to your Expo app 👋
+# Épices Agrotech — application mobile (Expo SDK 57)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Toutes les données viennent de Supabase (`@supabase/supabase-js` + TanStack Query). Aucun contenu en dur.
 
-## Get started
-
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
+## Démarrage
 ```bash
-npm run reset-project
+npm install --legacy-peer-deps
+cp .env.example .env   # EXPO_PUBLIC_SUPABASE_URL + EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY (clé publishable uniquement)
+npx expo start
 ```
+Ne mettez **jamais** la clé `secret` / `service_role` dans l'app.
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+## Architecture
+- `src/lib/supabase.ts` client unique (session persistée dans AsyncStorage) · `src/lib/api/*` une fonction typée par besoin · `src/hooks/queries.ts` hooks TanStack Query.
+- `src/providers/auth-provider.tsx` session + profil (solde de crédits), refus des comptes désactivés, migration unique des anciens projets locaux.
+- Droits et facturation **côté serveur** : RLS + RPC (`unlock_module`, `unlock_project`, `request_credit_purchase`, `save_project`, `submit_quiz_attempt`). Le mobile ne fait qu'afficher et appeler ces RPC.
 
-### Other setup steps
+## Crédits et achats
+- Les modules payants (`price_credits`) et projets (`project_price_credits`) sont verrouillés par la RLS : le contenu n'est pas renvoyé tant que l'utilisateur ne les a pas débloqués. Un déblocage est idempotent (jamais débité deux fois).
+- Écran `/credits` : solde, packs (multiples du prix du crédit défini dans le back-office), récapitulatif, **Payer avec Wave**, paiements en attente, `/historique`.
+- Wave : l'app crée une demande d'achat (prix fixé par le serveur), l'Edge Function `wave-checkout` renvoie le lien Wave, l'app l'ouvre. Les crédits ne sont ajoutés **que** par le webhook Wave signé (`wave-webhook`) ou la validation d'un admin ; revenir dans l'app ne prouve rien.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Reste à configurer (voir `../supabase/README.md`)
+Migration `20261105000001_wave_payments.sql`, déploiement des fonctions, secrets Wave, lien Wave Business dans le back-office.

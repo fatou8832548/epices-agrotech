@@ -10,11 +10,13 @@ import { ThemedView } from '@/components/themed-view';
 import { GhostButton } from '@/components/ui/ghost-button';
 import { PrimaryButton } from '@/components/ui/primary-button';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/providers/auth-provider';
 import iconImg from '../../../../assets/images/favicon.png';
 import heroImg from '../../../../assets/images/hero_fruits.png';
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { session } = useAuth();
   useEffect(() => {
     // Preload assets so they are available on device
     Asset.loadAsync([iconImg, heroImg]).catch(() => {});
@@ -70,11 +72,11 @@ export default function HomeScreen() {
             style={styles.primaryButton}
           />
 
-          <GhostButton
-            title="Se connecter"
-            style={styles.secondaryButton}
-            onPress={() => router.push('/login')}
-          />
+          {session ? (
+            <GhostButton title="Mes crédits" style={styles.secondaryButton} onPress={() => router.push('/credits')} />
+          ) : (
+            <GhostButton title="Se connecter" style={styles.secondaryButton} onPress={() => router.push('/login')} />
+          )}
 
           <View style={styles.footerCard}>
             <View style={styles.footerIcon}>

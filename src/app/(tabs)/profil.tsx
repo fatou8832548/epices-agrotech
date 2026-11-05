@@ -1,218 +1,184 @@
+import { useRouter } from 'expo-router';
+import Constants from 'expo-constants';
+import { SymbolView } from 'expo-symbols';
+import { useState } from 'react';
+import { Alert, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { GhostButton } from '@/components/ui/ghost-button';
-import { formations } from '@/constants/formations';
-import { BottomTabInset, Spacing } from '@/constants/theme';
-import {
-    computeProjectTotals,
-    formatAmount,
-    PROJECTS_STORAGE_PREFIX,
-    SavedProject,
-    slugFromStorageKey,
-} from '@/utils/projects-storage';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { SymbolView, SymbolViewProps } from 'expo-symbols';
-import { useCallback, useState } from 'react';
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { PrimaryButton } from '@/components/ui/primary-button';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states';
+import { Brand, Spacing } from '@/constants/theme';
+import { ICON } from '@/constants/icons';
+import { useProjectSummaries } from '@/hooks/queries';
+import { deleteMyAccount } from '@/lib/api/profile';
+import { errorMessage } from '@/lib/errors';
+import { formatPhone } from '@/lib/phone';
+import { useAuth } from '@/providers/auth-provider';
+import { formatAmount } from '@/utils/project-math';
 
-type MenuItem = {
-  label: string;
-  icon: SymbolViewProps['name'];
-  danger?: boolean;
-};
-
-type SavedProjectEntry = {
-  slug: string;
-  productName: string;
-  coutProduction: number;
-  prixVenteRecommande: number;
-  quantiteVendue?: string;
-};
-
-const MENU_ITEMS: MenuItem[] = [
-  { label: 'Mes informations', icon: { ios: 'person.fill', android: 'person', web: 'user' } },
-  { label: 'Notifications', icon: { ios: 'bell.fill', android: 'notifications', web: 'bell' } },
-  { label: 'Sécurité', icon: { ios: 'lock.fill', android: 'lock', web: 'lock' } },
-  { label: 'Aide et support', icon: { ios: 'questionmark.circle.fill', android: 'help', web: 'help-circle' } },
-  { label: 'À propos', icon: { ios: 'info.circle.fill', android: 'info', web: 'info' } },
-];
+type MenuItem = { label: string; icon: (typeof ICON)[keyof typeof ICON]; onPress: () => void; auth?: boolean };
 
 export default function ProfilScreen() {
   const router = useRouter();
-  const [savedProjects, setSavedProjects] = useState<SavedProjectEntry[]>([]);
+  const { session, profile, signOut, refreshProfile } = useAuth();
+  const projects = useProjectSummaries();
+  const [busy, setBusy] = useState(false);
 
-  useFocusEffect(
-    useCallback(() => {
-      let cancelled = false;
-      (async () => {
-        try {
-          const allKeys = await AsyncStorage.getAllKeys();
-          const projectKeys = allKeys.filter((k) => k.startsWith(PROJECTS_STORAGE_PREFIX));
-          const entries = await AsyncStorage.multiGet(projectKeys);
-          const parsed: SavedProjectEntry[] = entries
-            .map(([key, raw]) => {
-              if (!raw) return null;
-              const slug = slugFromStorageKey(key);
-              const project = JSON.parse(raw) as SavedProject;
-              const totals = computeProjectTotals(project);
-              const formation = formations.find((f) => f.slug === slug);
-              return {
-                slug,
-                productName: formation?.subtitle ?? slug,
-                coutProduction: totals.coutProduction,
-                prixVenteRecommande: totals.prixVenteRecommande,
-                quantiteVendue: project.quantiteVendue,
-              };
-            })
-            .filter((entry): entry is SavedProjectEntry => entry !== null);
-          if (!cancelled) setSavedProjects(parsed);
-        } catch {
-          if (!cancelled) setSavedProjects([]);
-        }
-      })();
-      return () => {
-        cancelled = true;
-      };
-    }, [])
-  );
+  const confirmSignOut = () =>
+    Alert.alert('Se déconnecter ?', undefined, [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Se déconnecter', onPress: () => signOut() },
+    ]);
+
+  const confirmDelete = () =>
+    Alert.alert(
+      'Supprimer mon compte ?',
+      'Ton compte, tes projets, favoris et crédits restants seront définitivement supprimés. Cette action est irréversible.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Continuer',
+          style: 'destructive',
+          onPress: () =>
+            Alert.alert('Dernière confirmation', 'Supprimer définitivement mon compte ?', [
+              { text: 'Non', style: 'cancel' },
+              {
+                text: 'Oui, supprimer',
+                style: 'destructive',
+                onPress: async () => {
+                  setBusy(true);
+                  try {
+                    await deleteMyAccount();
+                    await signOut();
+                  } catch (e) {
+                    Alert.alert('Suppression impossible', errorMessage(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                },
+              },
+            ]),
+        },
+      ],
+    );
+
+  const items: MenuItem[] = [
+    { label: 'Mes crédits', icon: ICON.coin, onPress: () => router.push('/credits') },
+    { label: 'Historique des transactions', icon: ICON.history, onPress: () => router.push('/historique'), auth: true },
+    { label: 'Mes favoris', icon: ICON.heart, onPress: () => router.push('/favoris'), auth: true },
+    { label: 'Mes informations', icon: ICON.person, onPress: () => router.push('/mes-informations'), auth: true },
+    { label: 'Sécurité', icon: ICON.shield, onPress: () => router.push('/securite'), auth: true },
+    { label: 'Notifications', icon: ICON.bell, onPress: () => Alert.alert('Notifications', "Tu n'as aucune notification pour l'instant.") },
+    {
+      label: 'Aide et support',
+      icon: ICON.help,
+      onPress: () => Alert.alert('Aide et support', 'Une question sur ton compte, un paiement ou un module ? Contacte l\'équipe Épices Agrotech en indiquant l\'email de ton compte.'),
+    },
+    {
+      label: 'À propos',
+      icon: ICON.info,
+      onPress: () => Alert.alert('À propos', `Épices Agrotech\nVersion ${Constants.expoConfig?.version ?? '1.0.0'}\nApprendre · Produire · Innover`),
+    },
+  ].filter((i) => !i.auth || session);
 
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedText style={styles.title}>Profil</ThemedText>
-
-        <ScrollView style={{ width: '100%' }} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.headerCard}>
-            <View style={styles.avatar}>
-              <SymbolView tintColor="#1b8a2a" name={{ ios: 'person.fill', android: 'person', web: 'user' }} size={36} />
-            </View>
-            <ThemedText style={styles.name}>Utilisateur</ThemedText>
-            <ThemedText style={styles.email}>Non connecté</ThemedText>
-            <GhostButton title="Se connecter" onPress={() => router.push('/login')} style={styles.loginButton} />
-          </View>
-
-          <ThemedText style={styles.sectionTitle}>Mes projets enregistrés</ThemedText>
-          {savedProjects.length ? (
-            <View style={styles.projectsList}>
-              {savedProjects.map((project) => (
-                <View key={project.slug} style={styles.projectRow}>
-                  <View style={styles.projectIcon}>
-                    <SymbolView tintColor="#1b8a2a" name={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar-chart' }} size={18} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <ThemedText style={styles.projectName}>{project.productName}</ThemedText>
-                    <ThemedText style={styles.projectMeta}>
-                      Coût: {formatAmount(project.coutProduction)} · Prix de vente: {formatAmount(project.prixVenteRecommande)}
-                    </ThemedText>
-                    {project.quantiteVendue ? (
-                      <ThemedText style={styles.projectMeta}>Quantité vendue: {project.quantiteVendue}</ThemedText>
-                    ) : null}
-                  </View>
-                </View>
-              ))}
-            </View>
+    <Screen tabs>
+      <ScreenHeader title="Profil" hideBack />
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={projects.isRefetching} onRefresh={() => { void projects.refetch(); void refreshProfile(); }} tintColor={Brand.green} />}>
+        <View style={styles.headerCard}>
+          <View style={styles.avatar}><SymbolView tintColor={Brand.green} name={ICON.person} size={36} /></View>
+          <ThemedText style={styles.name}>{profile?.full_name || (session ? 'Utilisateur' : 'Visiteur')}</ThemedText>
+          <ThemedText style={styles.email}>{profile?.phone ? formatPhone(profile.phone) : (profile?.contact_email ?? profile?.email ?? (session ? '' : 'Non connecté'))}</ThemedText>
+          {session ? (
+            <TouchableOpacity style={styles.balancePill} onPress={() => router.push('/credits')}>
+              <SymbolView tintColor={Brand.green} name={ICON.coin} size={16} />
+              <ThemedText style={styles.balanceText}>{profile?.credit_balance ?? 0} crédits · Acheter</ThemedText>
+            </TouchableOpacity>
           ) : (
-            <ThemedText style={styles.emptyProjectsText}>
-              Aucun coût enregistré pour l'instant. Va dans Mes projets pour en sauvegarder.
-            </ThemedText>
+            <View style={{ width: '100%', gap: Spacing.two }}>
+              <PrimaryButton title="Se connecter" onPress={() => router.push('/login')} />
+              <GhostButton title="Créer un compte" onPress={() => router.push('/register')} />
+            </View>
           )}
+        </View>
 
-          <View style={styles.menuList}>
-            {MENU_ITEMS.map((item) => (
-              <TouchableOpacity key={item.label} style={styles.menuRow} activeOpacity={0.7} onPress={() => {}}>
-                <View style={styles.menuIcon}>
-                  <SymbolView tintColor="#1b8a2a" name={item.icon} size={18} />
-                </View>
-                <ThemedText style={styles.menuLabel}>{item.label}</ThemedText>
-                <SymbolView tintColor="#999" name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron-right' }} size={16} />
-              </TouchableOpacity>
-            ))}
-          </View>
+        {session ? (
+          <>
+            <ThemedText style={styles.sectionTitle}>Mes projets enregistrés</ThemedText>
+            {projects.isLoading ? (
+              <Skeleton style={{ height: 72 }} />
+            ) : projects.error ? (
+              <ErrorState error={projects.error} onRetry={projects.refetch} />
+            ) : projects.data?.length ? (
+              <View style={{ gap: Spacing.two }}>
+                {projects.data.map((p) => (
+                  <View key={p.id} style={styles.projectRow}>
+                    <View style={styles.projectIcon}><SymbolView tintColor={Brand.green} name={ICON.chart} size={18} /></View>
+                    <View style={{ flex: 1 }}>
+                      <ThemedText style={styles.projectName}>{p.formation_subtitle}</ThemedText>
+                      <ThemedText style={styles.projectMeta}>
+                        Coût : {formatAmount(p.production_cost)} · Prix de vente : {formatAmount(p.recommended_price)}
+                      </ThemedText>
+                      {p.quantity_sold !== null ? <ThemedText style={styles.projectMeta}>Quantité vendue : {formatAmount(p.quantity_sold)}</ThemedText> : null}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <EmptyState title="Aucun projet enregistré" text="Va dans Mes projets pour calculer et sauvegarder tes coûts." icon={ICON.chart} />
+            )}
+          </>
+        ) : null}
 
-          <TouchableOpacity style={styles.logoutRow} activeOpacity={0.7} onPress={() => {}}>
-            <SymbolView tintColor="#c0392b" name={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'log-out' }} size={18} />
-            <ThemedText style={styles.logoutLabel}>Se déconnecter</ThemedText>
-          </TouchableOpacity>
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+        <View style={styles.menuList}>
+          {items.map((item) => (
+            <TouchableOpacity key={item.label} style={styles.menuRow} activeOpacity={0.7} onPress={item.onPress}>
+              <View style={styles.menuIcon}><SymbolView tintColor={Brand.green} name={item.icon} size={18} /></View>
+              <ThemedText style={styles.menuLabel}>{item.label}</ThemedText>
+              <SymbolView tintColor="#999" name={ICON.chevronRight} size={16} />
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {session ? (
+          <>
+            <TouchableOpacity style={styles.logoutRow} activeOpacity={0.7} onPress={confirmSignOut}>
+              <SymbolView tintColor={Brand.danger} name={ICON.logout} size={18} />
+              <ThemedText style={styles.logoutLabel}>Se déconnecter</ThemedText>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.logoutRow} activeOpacity={0.7} onPress={confirmDelete} disabled={busy}>
+              <SymbolView tintColor={Brand.danger} name={ICON.trash} size={18} />
+              <ThemedText style={styles.logoutLabel}>Supprimer mon compte</ThemedText>
+            </TouchableOpacity>
+          </>
+        ) : null}
+      </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#ffffff' },
-  safeArea: { flex: 1, width: '100%', paddingHorizontal: Spacing.four, paddingBottom: BottomTabInset },
-  title: { marginTop: Spacing.two, fontSize: 24, fontWeight: '700', color: '#1b8a2a' },
-  scrollContent: { paddingTop: Spacing.four, paddingBottom: 120 },
-  headerCard: {
-    alignItems: 'center',
-    backgroundColor: '#f1f7ef',
-    borderRadius: 16,
-    padding: Spacing.four,
-  },
-  avatar: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: '#e6f4ea',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#fff',
-  },
-  name: { marginTop: Spacing.two, fontSize: 18, fontWeight: '700', color: '#111' },
-  email: { marginTop: 2, fontSize: 13, color: '#666' },
-  loginButton: { marginTop: Spacing.three },
-  sectionTitle: { fontSize: 18, fontWeight: '700', color: '#111', marginTop: Spacing.four, marginBottom: Spacing.two },
-  projectsList: { gap: Spacing.two },
-  projectRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#f5f6f8',
-    borderRadius: 12,
-    padding: Spacing.three,
-    gap: Spacing.three,
-  },
-  projectIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#e6f4ea',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  projectName: { fontSize: 15, fontWeight: '600', color: '#111' },
+  scrollContent: { paddingTop: Spacing.two, paddingBottom: 140, gap: Spacing.two },
+  headerCard: { backgroundColor: Brand.greenSoft, borderRadius: 18, padding: Spacing.four, alignItems: 'center', gap: Spacing.one },
+  avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: Brand.greenTint, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.one },
+  name: { fontSize: 20, fontWeight: '700', color: '#111' },
+  email: { color: '#666', marginBottom: Spacing.two },
+  balancePill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8 },
+  balanceText: { color: Brand.green, fontWeight: '700' },
+  sectionTitle: { fontSize: 18, fontWeight: '700', color: '#111', marginTop: Spacing.three },
+  projectRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, backgroundColor: '#f5f6f8', borderRadius: 14, padding: Spacing.three },
+  projectIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: Brand.greenTint, alignItems: 'center', justifyContent: 'center' },
+  projectName: { fontWeight: '700', color: '#111' },
   projectMeta: { fontSize: 12, color: '#666', marginTop: 2 },
-  emptyProjectsText: { color: '#666', fontSize: 13 },
-  menuList: { marginTop: Spacing.four },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#f5f6f8',
-    borderRadius: 12,
-    padding: Spacing.three,
-    marginBottom: Spacing.two,
-    gap: Spacing.three,
-  },
-  menuIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#e6f4ea',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  menuList: { marginTop: Spacing.three, gap: Spacing.two },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, backgroundColor: '#f5f6f8', borderRadius: 14, padding: Spacing.three },
+  menuIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: Brand.greenTint, alignItems: 'center', justifyContent: 'center' },
   menuLabel: { flex: 1, fontSize: 15, fontWeight: '600', color: '#111' },
-  logoutRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.two,
-    marginTop: Spacing.four,
-    padding: Spacing.three,
-  },
-  logoutLabel: { fontSize: 15, fontWeight: '700', color: '#c0392b' },
+  logoutRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, justifyContent: 'center', padding: Spacing.three },
+  logoutLabel: { color: Brand.danger, fontWeight: '700' },
 });
-

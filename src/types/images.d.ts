@@ -40,3 +40,5 @@ declare module '*.mp4' {
   const content: number;
   export default content;
 }
+
+declare module '*.css';

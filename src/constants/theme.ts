@@ -51,6 +51,14 @@ export const Fonts = Platform.select({
   },
 });
 
+export const Brand = {
+  green: '#1b8a2a',
+  greenSoft: '#f1f7ef',
+  greenTint: '#e6f4ea',
+  danger: '#c0392b',
+  wave: '#1dc8ff',
+} as const;
+
 export const Spacing = {
   half: 2,
   one: 4,

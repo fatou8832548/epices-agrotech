@@ -1,31 +1,42 @@
+import { ActivityIndicator, StyleSheet, TouchableOpacity, ViewStyle } from 'react-native';
+
 import { ThemedText } from '@/components/themed-text';
-import { StyleSheet, TouchableOpacity, ViewStyle } from 'react-native';
+import { Brand } from '@/constants/theme';
 
 type Props = {
   title: string;
   onPress?: () => void;
-  style?: ViewStyle | any;
+  style?: ViewStyle | ViewStyle[];
   disabled?: boolean;
+  loading?: boolean;
+  /** Couleur de fond alternative (ex. bleu Wave). */
+  color?: string;
 };
 
-export function PrimaryButton({ title, onPress, style, disabled }: Props) {
+export function PrimaryButton({ title, onPress, style, disabled, loading, color }: Props) {
+  const inactive = disabled || loading;
   return (
     <TouchableOpacity
-      style={[styles.button, disabled && styles.buttonDisabled, style]}
+      style={[styles.button, color ? { backgroundColor: color } : null, inactive && styles.buttonDisabled, style]}
       onPress={onPress}
       activeOpacity={0.85}
-      disabled={disabled}
-    >
-      <ThemedText type="smallBold" style={styles.text}>
-        {title}
-      </ThemedText>
+      disabled={inactive}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!inactive, busy: !!loading }}>
+      {loading ? (
+        <ActivityIndicator color="#fff" />
+      ) : (
+        <ThemedText type="smallBold" style={styles.text}>
+          {title}
+        </ThemedText>
+      )}
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   button: {
-    backgroundColor: '#1b8a2a',
+    backgroundColor: Brand.green,
     height: 48,
     justifyContent: 'center',
     paddingHorizontal: 20,
@@ -33,12 +44,6 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
   },
-  buttonDisabled: {
-    opacity: 0.5,
-  },
-  text: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  buttonDisabled: { opacity: 0.5 },
+  text: { color: '#fff', fontSize: 16, fontWeight: '700' },
 });
