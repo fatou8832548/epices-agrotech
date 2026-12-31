@@ -18,7 +18,7 @@ export const usePreparation = (scanId?: string) =>
     queryFn: () => prepareMaterial(scanId!),
     enabled: !!scanId,
     staleTime: Infinity,
-    refetchInterval: (query) => (query.state.data?.status === 'running' ? 4000 : false),
+    refetchInterval: (query) => (query.state.data?.status === 'running' || query.state.data?.images_pending ? 4000 : false),
   });
 
 export const useProduct = (slug?: string) =>

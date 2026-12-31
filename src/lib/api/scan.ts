@@ -15,11 +15,16 @@ export type ScanResult = {
 
 export class ScanError extends Error {}
 
-export type Preparation = { status: 'ready' | 'running' | 'failed' | 'limit' | 'hidden' | 'not_found'; slug: string | null };
+export type Preparation = {
+  status: 'ready' | 'running' | 'failed' | 'limit' | 'hidden' | 'not_found';
+  slug: string | null;
+  /** Photos de produits encore en préparation. */
+  images_pending?: number;
+};
 
 /**
  * Demande la fiche complète de la matière scannée. Générée une seule fois par matière, puis lue en base :
- * à rappeler tant que le statut est « running ».
+ * à rappeler tant que le statut est « running » ou que des photos restent à créer.
  */
 export async function prepareMaterial(scanId: string): Promise<Preparation> {
   const { data, error } = await supabase.functions.invoke('recommend', { body: { scan_id: scanId } });

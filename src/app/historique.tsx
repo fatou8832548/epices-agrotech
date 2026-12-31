@@ -21,21 +21,20 @@ const KIND_LABEL: Record<HistoryItem['kind'], string> = {
 function Row({ item }: { item: HistoryItem }) {
   const positive = item.credits > 0;
   const pending = item.status === 'pending';
-  const label = item.kind === 'purchase' ? item.label : item.label;
   return (
     <View style={styles.row}>
       <View style={[styles.icon, { backgroundColor: positive ? Brand.greenTint : '#fff4d6' }]}>
-        <SymbolView tintColor={positive ? Brand.green : '#9a6700'} name={positive ? ICON.plus : ICON.unlock} size={16} />
+        <SymbolView tintColor={positive ? Brand.green : '#8a5c00'} name={positive ? ICON.plus : ICON.unlock} size={16} />
       </View>
       <View style={{ flex: 1 }}>
         <ThemedText style={styles.title}>{KIND_LABEL[item.kind]}</ThemedText>
-        <ThemedText style={styles.meta} numberOfLines={1}>{label}</ThemedText>
+        <ThemedText style={styles.meta} numberOfLines={1}>{item.label}</ThemedText>
         <ThemedText style={styles.meta}>
           {new Date(item.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })}
           {pending ? ' · en attente de confirmation' : ''}
         </ThemedText>
       </View>
-      <ThemedText style={[styles.amount, { color: pending ? '#9a6700' : positive ? Brand.green : '#111' }]}>
+      <ThemedText style={[styles.amount, { color: pending ? '#8a5c00' : positive ? Brand.green : '#111' }]}>
         {positive ? '+' : ''}{item.credits}
       </ThemedText>
     </View>
@@ -53,11 +52,12 @@ export default function HistoriqueScreen() {
         <SignInPrompt text="Connecte-toi pour consulter tes transactions." />
       ) : isLoading ? (
         <ListSkeleton rows={6} height={64} />
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorState error={error} onRetry={refetch} />
       ) : (
         <FlatList
           data={data}
+          showsVerticalScrollIndicator={false}
           keyExtractor={(i) => i.id}
           renderItem={({ item }) => <Row item={item} />}
           contentContainerStyle={{ paddingVertical: Spacing.three, gap: Spacing.two, flexGrow: 1 }}

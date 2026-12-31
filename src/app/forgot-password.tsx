@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { PrimaryButton } from '@/components/ui/primary-button';
@@ -12,6 +12,7 @@ export default function ForgotPasswordScreen() {
   return (
     <Screen>
       <ScreenHeader title="Mot de passe oublié" />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: Spacing.four }}>
       <View style={styles.card}>
         <ThemedText style={styles.title}>Comment retrouver l'accès ?</ThemedText>
         {[
@@ -25,16 +26,17 @@ export default function ForgotPasswordScreen() {
           </View>
         ))}
       </View>
-      <PrimaryButton title="Retour à la connexion" onPress={() => router.replace('/login')} style={{ marginTop: Spacing.four }} />
+      <PrimaryButton title="Retour à la connexion" onPress={() => (router.canGoBack() ? router.back() : router.replace('/login'))} style={{ marginTop: Spacing.four }} />
+      </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { marginTop: Spacing.four, backgroundColor: Brand.greenSoft, borderRadius: 16, padding: Spacing.four, gap: Spacing.three },
+  card: { marginTop: Spacing.two, backgroundColor: Brand.greenSoft, borderRadius: 16, padding: Spacing.four, gap: Spacing.three },
   title: { fontSize: 17, fontWeight: '700', color: Brand.green },
   step: { flexDirection: 'row', gap: Spacing.three, alignItems: 'flex-start' },
   badge: { width: 24, height: 24, borderRadius: 12, backgroundColor: Brand.green, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { color: '#fff', fontWeight: '700', fontSize: 12 },
+  badgeText: { color: '#fff', fontWeight: '700', fontSize: 12, lineHeight: 16 },
   stepText: { flex: 1, color: '#333', lineHeight: 20 },
 });

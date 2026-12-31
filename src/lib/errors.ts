@@ -1,9 +1,9 @@
 type ErrorLike = { message?: string; status?: number; code?: string } | null | undefined;
 
 const MAP: [RegExp, string][] = [
-  [/invalid login credentials/i, 'Email ou mot de passe incorrect.'],
+  [/invalid login credentials/i, 'Identifiant ou mot de passe incorrect.'],
   [/email not confirmed/i, "Confirme ton email avant de te connecter."],
-  [/user already registered|already been registered/i, 'Un compte existe déjà avec cet email.'],
+  [/user already registered|already been registered/i, 'Un compte existe déjà avec ces informations.'],
   [/password should be at least/i, 'Le mot de passe doit contenir au moins 8 caractères.'],
   [/weak.*password|password.*(weak|known|easy)/i, 'Ce mot de passe est trop facile à deviner, choisis-en un autre.'],
   [/token has expired|otp.*expired|invalid.*(token|otp)/i, 'Code invalide ou expiré.'],

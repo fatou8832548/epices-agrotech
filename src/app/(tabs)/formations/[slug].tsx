@@ -1,18 +1,20 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Directory, File, Paths } from 'expo-file-system';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { File, Paths } from 'expo-file-system';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, BackHandler, Platform, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, TouchableOpacity, View } from 'react-native';
 
 import { CreditChip } from '@/components/credit-chip';
 import { ThemedText } from '@/components/themed-text';
 import { PrimaryButton } from '@/components/ui/primary-button';
 import { Screen, ScreenHeader } from '@/components/ui/screen';
 import { EmptyState, ErrorState, ListSkeleton } from '@/components/ui/states';
-import { BottomTabInset, Brand, Spacing } from '@/constants/theme';
+import { TabRow } from '@/components/ui/tab-row';
+import { Brand, Spacing, TouchTarget } from '@/constants/theme';
 import { ICON } from '@/constants/icons';
 import { useFormation, useRefreshAfterCredits } from '@/hooks/queries';
 import { submitQuizAttempt, unlockFormation } from '@/lib/api/formations';
@@ -27,9 +29,13 @@ async function openDocument(doc: DocumentRow, router: ReturnType<typeof useRoute
   try {
     const url = mediaUrl(doc.file_path);
     if (!url) throw new Error('Fichier introuvable.');
+    // La WebView Android n'affiche pas les PDF (page blanche) : le navigateur intégré s'en charge.
+    if (Platform.OS === 'web' || (Platform.OS === 'android' && doc.type === 'pdf')) {
+      await WebBrowser.openBrowserAsync(url);
+      return;
+    }
     const dest = new File(Paths.cache, doc.file_path.split('/').pop() ?? `${doc.id}`);
-    if (dest.exists) dest.delete();
-    const file = await File.downloadFileAsync(url, new Directory(Paths.cache));
+    const file = await File.downloadFileAsync(url, dest, { idempotent: true });
     if (doc.type === 'pdf') {
       router.push({ pathname: '/formations/document-viewer', params: { uri: file.uri, title: doc.title } });
       return;
@@ -50,7 +56,18 @@ function VideoTab({ path }: { path: string | null }) {
   return <VideoView style={styles.video} player={player} fullscreenOptions={{ enable: true }} allowsPictureInPicture nativeControls />;
 }
 
-function QuizView({ quiz, moduleId, signedIn }: { quiz: QuizRow; moduleId: string; signedIn: boolean }) {
+function QuizView({
+  quiz,
+  moduleId,
+  signedIn,
+  onProgress,
+}: {
+  quiz: QuizRow;
+  moduleId: string;
+  signedIn: boolean;
+  /** Vrai dès qu'une réponse serait perdue en quittant le quiz. */
+  onProgress: (started: boolean) => void;
+}) {
   const questions = quiz.questions;
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
@@ -65,6 +82,7 @@ function QuizView({ quiz, moduleId, signedIn }: { quiz: QuizRow; moduleId: strin
     setAnswers([]);
     setFinished(false);
     setSaved('idle');
+    onProgress(false);
   };
 
   if (finished) {
@@ -84,7 +102,9 @@ function QuizView({ quiz, moduleId, signedIn }: { quiz: QuizRow; moduleId: strin
   const isLast = index === questions.length - 1;
 
   const handleSelect = (i: number) => {
-    if (selected === null) setSelected(i);
+    if (selected !== null) return;
+    setSelected(i);
+    onProgress(true);
   };
 
   const handleNext = async () => {
@@ -96,6 +116,7 @@ function QuizView({ quiz, moduleId, signedIn }: { quiz: QuizRow; moduleId: strin
       return;
     }
     setFinished(true);
+    onProgress(false);
     if (signedIn) {
       try {
         await submitQuizAttempt(quiz.id, next, moduleId);
@@ -113,13 +134,22 @@ function QuizView({ quiz, moduleId, signedIn }: { quiz: QuizRow; moduleId: strin
       {question.options.map((option, i) => {
         const isCorrect = i === question.correct_index;
         const showState = selected !== null;
+        const verdict = showState && isCorrect ? 'Bonne réponse' : showState && selected === i ? 'Mauvaise réponse' : null;
         return (
           <TouchableOpacity
             key={i}
             style={[styles.quizOption, showState && isCorrect && styles.quizOptionCorrect, showState && selected === i && !isCorrect && styles.quizOptionWrong]}
             onPress={() => handleSelect(i)}
-            disabled={selected !== null}>
+            disabled={selected !== null}
+            accessibilityRole="button"
+            accessibilityLabel={verdict ? `${option}. ${verdict}` : option}
+            accessibilityState={{ selected: selected === i, disabled: showState }}>
             <ThemedText style={styles.quizOptionText}>{option}</ThemedText>
+            {verdict ? (
+              <ThemedText style={[styles.quizVerdict, { color: isCorrect ? Brand.green : Brand.danger }]}>
+                {isCorrect ? '✓' : '✗'} {verdict}
+              </ThemedText>
+            ) : null}
           </TouchableOpacity>
         );
       })}
@@ -130,26 +160,78 @@ function QuizView({ quiz, moduleId, signedIn }: { quiz: QuizRow; moduleId: strin
   );
 }
 
+/** Le routeur réutilise cet écran d'une formation à l'autre : la clé repart d'un état neuf (onglet, quiz, module ouvert). */
 export default function FormationDetailScreen() {
+  const { slug } = useLocalSearchParams<{ slug: string }>();
+  return <FormationDetail key={slug} slug={slug} />;
+}
+
+function FormationDetail({ slug }: { slug: string }) {
   const router = useRouter();
   const qc = useQueryClient();
-  const { slug } = useLocalSearchParams<{ slug: string }>();
-  const { session, profile } = useAuth();
+  const { session, profile, refreshProfile } = useAuth();
   const refreshCredits = useRefreshAfterCredits();
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>('Modules');
   const [activeQuizModule, setActiveQuizModule] = useState<ModuleItem | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
+  const [openingDoc, setOpeningDoc] = useState<string | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const modulesY = useRef(0);
+  const quizStarted = useRef(false);
 
   const { data: formation, isLoading, error, refetch, isRefetching } = useFormation(slug);
 
+  const onQuizProgress = (started: boolean) => {
+    quizStarted.current = started;
+  };
+
+  const inQuiz = activeTab === 'Quiz' && !!activeQuizModule;
+  const leaveQuiz = useCallback(() => {
+    const leave = () => {
+      quizStarted.current = false;
+      setActiveQuizModule(null);
+    };
+    if (!quizStarted.current) return leave();
+    Alert.alert('Quitter le quiz ?', 'Tes réponses ne seront pas gardées.', [
+      { text: 'Continuer le quiz', style: 'cancel' },
+      { text: 'Quitter', style: 'destructive', onPress: leave },
+    ]);
+  }, []);
+
+  // Retour Android pendant un quiz : revient à la liste des quiz au lieu de quitter la formation.
+  useFocusEffect(
+    useCallback(() => {
+      if (!inQuiz) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        leaveQuiz();
+        return true;
+      });
+      return () => sub.remove();
+    }, [inQuiz, leaveQuiz]),
+  );
+
+  const openDoc = async (doc: DocumentRow) => {
+    if (openingDoc) return;
+    setOpeningDoc(doc.id);
+    await openDocument(doc, router);
+    setOpeningDoc(null);
+  };
+
   const promptUnlock = () => {
-    if (!formation) return;
+    if (!formation || unlocking) return;
     const price = formation.price_credits;
-    if (!session || !profile) {
+    if (!session) {
       Alert.alert('Connexion requise', `Connecte-toi pour débloquer cette formation (${price} crédits).`, [
         { text: 'Plus tard', style: 'cancel' },
         { text: 'Se connecter', onPress: () => router.push('/login') },
+      ]);
+      return;
+    }
+    if (!profile) {
+      Alert.alert('Profil non chargé', 'Ton solde de crédits n\'a pas pu être lu. Vérifie ta connexion, puis réessaie.', [
+        { text: 'Fermer', style: 'cancel' },
+        { text: 'Recharger', onPress: () => void refreshProfile() },
       ]);
       return;
     }
@@ -190,27 +272,21 @@ export default function FormationDetailScreen() {
   const lockedDocs = modules.filter((m) => !m.unlocked).length;
 
   return (
-    <Screen style={{ paddingBottom: BottomTabInset }}>
-      <ScreenHeader title={formation?.title ?? 'Formation'} subtitle={formation?.subtitle} right={<CreditChip />} />
+    <Screen tabs>
+      <ScreenHeader title={formation?.title ?? 'Formation'} subtitle={formation?.subtitle} right={<CreditChip />} onBack={inQuiz ? leaveQuiz : undefined} />
 
       {isLoading ? (
-        <View style={{ marginTop: Spacing.four }}><ListSkeleton rows={5} /></View>
-      ) : error ? (
+        <ListSkeleton rows={5} />
+      ) : error && !formation ? (
         <ErrorState error={error} onRetry={refetch} />
       ) : !formation ? (
         <EmptyState title="Formation introuvable" text="Cette formation n'est plus disponible." />
       ) : (
         <>
-          <View style={styles.tabsRow}>
-            {TABS.map((tab) => (
-              <TouchableOpacity key={tab} onPress={() => { setActiveTab(tab); setActiveQuizModule(null); }} style={styles.tabItem}>
-                <ThemedText style={[styles.tabLabel, activeTab === tab && styles.tabLabelActive]}>{tab}</ThemedText>
-                {activeTab === tab ? <View style={styles.tabIndicator} /> : null}
-              </TouchableOpacity>
-            ))}
-          </View>
+          <TabRow tabs={TABS} active={activeTab} onChange={setActiveTab} />
 
           <ScrollView
+            ref={scrollRef}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
             refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Brand.green} />}>
@@ -218,7 +294,7 @@ export default function FormationDetailScreen() {
               <View>
                 {!formation.unlocked ? (
                   <View style={styles.unlockCard}>
-                    <SymbolView tintColor="#9a6700" name={ICON.lock} size={22} />
+                    <SymbolView tintColor="#8a5c00" name={ICON.lock} size={22} />
                     <ThemedText style={styles.unlockTitle}>Formation à {formation.price_credits} crédits</ThemedText>
                     <ThemedText style={styles.unlockText}>
                       Un seul achat débloque tous les modules, leurs documents et quiz, ainsi que le calcul de coûts « Mes projets ».
@@ -231,59 +307,75 @@ export default function FormationDetailScreen() {
                     <PrimaryButton title={`Débloquer la formation (${formation.price_credits} crédits)`} onPress={promptUnlock} loading={unlocking} />
                   </View>
                 ) : null}
-                {formation.modules.map((m, index) => {
-                  const open = expanded === m.id && m.unlocked;
-                  return (
-                    <View key={m.id} style={styles.moduleCard}>
-                      <TouchableOpacity
-                        style={styles.moduleRow}
-                        activeOpacity={0.7}
-                        onPress={() => (m.unlocked ? setExpanded(open ? null : m.id) : promptUnlock())}>
-                        <View style={[styles.moduleNumber, !m.unlocked && { backgroundColor: '#b0b4ba' }]}>
-                          <ThemedText style={styles.moduleNumberText}>{index + 1}</ThemedText>
+                <View onLayout={(e) => { modulesY.current = e.nativeEvent.layout.y; }}>
+                  {formation.modules.map((m, index) => {
+                    const open = expanded === m.id && m.unlocked;
+                    return (
+                      <View key={m.id} style={styles.moduleCard}>
+                        <View style={styles.moduleLine}>
+                          <TouchableOpacity
+                            style={[styles.moduleRow, { flex: 1 }]}
+                            activeOpacity={0.7}
+                            accessibilityRole="button"
+                            accessibilityState={m.unlocked ? { expanded: open } : undefined}
+                            onPress={() => (m.unlocked ? setExpanded(open ? null : m.id) : promptUnlock())}>
+                            <View style={[styles.moduleNumber, !m.unlocked && { backgroundColor: '#6b7078' }]}>
+                              <ThemedText style={styles.moduleNumberText}>{index + 1}</ThemedText>
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <ThemedText style={styles.moduleTitle}>{m.title}</ThemedText>
+                              {m.duration_minutes ? <ThemedText style={styles.moduleDuration}>{m.duration_minutes} min</ThemedText> : null}
+                            </View>
+                            {m.unlocked ? (
+                              <>
+                                {formation.price_credits > 0 && formation.unlocked && index >= formation.free_modules ? (
+                                  <View style={styles.ownedTag}><ThemedText style={styles.ownedTagText}>Débloqué</ThemedText></View>
+                                ) : null}
+                                <SymbolView tintColor="#999" name={open ? ICON.chevronUp : ICON.chevronDown} size={16} />
+                              </>
+                            ) : (
+                              <View style={styles.priceTag}>
+                                <SymbolView tintColor="#8a5c00" name={ICON.lock} size={12} />
+                                <ThemedText style={styles.priceTagText}>Payant</ThemedText>
+                              </View>
+                            )}
+                          </TouchableOpacity>
+                          {m.unlocked && m.document ? (
+                            <TouchableOpacity
+                              style={styles.moduleDoc}
+                              onPress={() => openDoc(m.document!)}
+                              disabled={!!openingDoc}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Ouvrir le document ${m.document.title}`}>
+                              {openingDoc === m.document.id ? (
+                                <ActivityIndicator color={Brand.green} />
+                              ) : (
+                                <SymbolView tintColor={Brand.green} name={ICON.doc} size={20} />
+                              )}
+                            </TouchableOpacity>
+                          ) : null}
                         </View>
-                        <View style={{ flex: 1 }}>
-                          <ThemedText style={styles.moduleTitle}>{m.title}</ThemedText>
-                          {m.duration_minutes ? <ThemedText style={styles.moduleDuration}>{m.duration_minutes} min</ThemedText> : null}
-                        </View>
-                        {m.unlocked ? (
-                          <>
-                            {formation.price_credits > 0 && formation.unlocked && index >= formation.free_modules ? (
-                              <View style={styles.ownedTag}><ThemedText style={styles.ownedTagText}>Débloqué</ThemedText></View>
-                            ) : null}
-                            {m.document ? (
-                              <TouchableOpacity onPress={() => openDocument(m.document!, router)} accessibilityLabel={m.document.title}>
-                                <SymbolView tintColor={Brand.green} name={ICON.doc} size={18} />
-                              </TouchableOpacity>
-                            ) : null}
-                            <SymbolView tintColor="#999" name={open ? ICON.chevronUp : ICON.chevronDown} size={16} />
-                          </>
-                        ) : (
-                          <View style={styles.priceTag}>
-                            <SymbolView tintColor="#9a6700" name={ICON.lock} size={12} />
-                            <ThemedText style={styles.priceTagText}>Payant</ThemedText>
+                        {open ? (
+                          <View style={styles.moduleContent}>
+                            {m.content.length ? (
+                              m.content.map((p, i) => <ThemedText key={i} style={styles.moduleContentParagraph}>{p}</ThemedText>)
+                            ) : (
+                              <ThemedText style={styles.moduleContentParagraph}>Contenu à venir.</ThemedText>
+                            )}
                           </View>
-                        )}
-                      </TouchableOpacity>
-                      {open ? (
-                        <View style={styles.moduleContent}>
-                          {m.content.length ? (
-                            m.content.map((p, i) => <ThemedText key={i} style={styles.moduleContentParagraph}>{p}</ThemedText>)
-                          ) : (
-                            <ThemedText style={styles.moduleContentParagraph}>Contenu à venir.</ThemedText>
-                          )}
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })}
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
                 {modules.length ? (
                   <PrimaryButton
                     title="Commencer le module 1"
                     onPress={() => {
                       const first = modules[0];
-                      if (first.unlocked) setExpanded(first.id);
-                      else promptUnlock();
+                      if (!first.unlocked) return promptUnlock();
+                      setExpanded(first.id);
+                      scrollRef.current?.scrollTo({ y: modulesY.current, animated: true });
                     }}
                     style={styles.startButton}
                   />
@@ -295,32 +387,24 @@ export default function FormationDetailScreen() {
               <View>
                 {documents.size ? (
                   [...documents.values()].map((doc) => (
-                    <TouchableOpacity key={doc.id} style={styles.documentRow} onPress={() => openDocument(doc, router)}>
+                    <TouchableOpacity key={doc.id} style={styles.documentRow} onPress={() => openDoc(doc)} disabled={!!openingDoc} accessibilityRole="button">
                       <View style={styles.documentIcon}><SymbolView tintColor={Brand.green} name={ICON.doc} size={20} /></View>
                       <View style={{ flex: 1 }}>
                         <ThemedText style={styles.moduleTitle}>{doc.title}</ThemedText>
                         <ThemedText style={styles.moduleDuration}>{doc.type.toUpperCase()}</ThemedText>
                       </View>
-                      <SymbolView tintColor="#999" name={ICON.download} size={20} />
+                      {openingDoc === doc.id ? <ActivityIndicator color={Brand.green} /> : <SymbolView tintColor="#666" name={ICON.download} size={20} />}
                     </TouchableOpacity>
                   ))
                 ) : (
                   <ThemedText style={styles.emptyText}>Aucun document pour l'instant.</ThemedText>
                 )}
                 {lockedDocs ? (
-                  <ThemedText style={styles.lockedNote}>Les documents des modules payants se débloquent avec le module.</ThemedText>
+                  <ThemedText style={styles.lockedNote}>Les documents des modules payants se débloquent avec la formation.</ThemedText>
                 ) : null}
               </View>
             ) : activeTab === 'Quiz' ? (
-              activeQuizModule?.quiz ? (
-                <>
-                  <TouchableOpacity style={styles.quizBackRow} onPress={() => setActiveQuizModule(null)}>
-                    <SymbolView tintColor={Brand.green} name={ICON.back} size={16} />
-                    <ThemedText style={styles.quizBackLabel}>{activeQuizModule.title}</ThemedText>
-                  </TouchableOpacity>
-                  <QuizView key={activeQuizModule.id} quiz={activeQuizModule.quiz} moduleId={activeQuizModule.id} signedIn={!!session} />
-                </>
-              ) : (
+              activeQuizModule?.quiz ? null : (
                 <View>
                   {formation.modules.map((m, index) => {
                     const count = m.quiz?.questions.length ?? 0;
@@ -328,12 +412,13 @@ export default function FormationDetailScreen() {
                       <TouchableOpacity
                         key={m.id}
                         style={[styles.moduleRow, styles.moduleCard]}
-                        disabled={!m.unlocked ? false : !count}
+                        disabled={m.unlocked && !count}
+                        accessibilityRole="button"
                         onPress={() => (m.unlocked ? setActiveQuizModule(m) : promptUnlock())}>
                         <View style={styles.moduleNumber}><ThemedText style={styles.moduleNumberText}>{index + 1}</ThemedText></View>
                         <ThemedText style={styles.moduleTitle}>{m.title}</ThemedText>
                         <ThemedText style={styles.moduleDuration}>
-                          {!m.unlocked ? '🔒 Payant' : count ? `${count} questions` : 'Aucun quiz'}
+                          {!m.unlocked ? '🔒 Payant' : count ? `${count} question${count > 1 ? 's' : ''}` : 'Aucun quiz'}
                         </ThemedText>
                       </TouchableOpacity>
                     );
@@ -343,6 +428,16 @@ export default function FormationDetailScreen() {
             ) : (
               <VideoTab path={formation.video_path} />
             )}
+            {activeQuizModule?.quiz ? (
+              // Masqué et non démonté : changer d'onglet pendant un quiz ne fait pas perdre les réponses.
+              <View style={activeTab === 'Quiz' ? undefined : { display: 'none' }}>
+                <TouchableOpacity style={styles.quizBackRow} onPress={leaveQuiz} accessibilityRole="button" accessibilityLabel="Retour à la liste des quiz">
+                  <SymbolView tintColor={Brand.green} name={ICON.back} size={16} />
+                  <ThemedText style={styles.quizBackLabel}>{activeQuizModule.title}</ThemedText>
+                </TouchableOpacity>
+                <QuizView key={activeQuizModule.id} quiz={activeQuizModule.quiz} moduleId={activeQuizModule.id} signedIn={!!session} onProgress={onQuizProgress} />
+              </View>
+            ) : null}
           </ScrollView>
         </>
       )}
@@ -351,16 +446,13 @@ export default function FormationDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  tabsRow: { flexDirection: 'row', marginTop: Spacing.three, borderBottomWidth: 1, borderBottomColor: '#e6e6e6' },
-  tabItem: { flex: 1, alignItems: 'center', paddingBottom: Spacing.two },
-  tabLabel: { fontSize: 14, color: '#999' },
-  tabLabelActive: { color: Brand.green, fontWeight: '700' },
-  tabIndicator: { marginTop: Spacing.one, height: 2, width: '80%', backgroundColor: Brand.green, borderRadius: 1 },
-  scrollContent: { paddingTop: Spacing.four, paddingBottom: 120 },
+  scrollContent: { paddingTop: Spacing.three, paddingBottom: Spacing.four },
   unlockCard: { alignItems: 'center', gap: Spacing.two, backgroundColor: '#fff8e5', borderRadius: 16, padding: Spacing.four, marginBottom: Spacing.three },
   unlockTitle: { fontSize: 17, fontWeight: '800', color: '#7a5200' },
   unlockText: { color: '#7a5200', textAlign: 'center', lineHeight: 19, fontSize: 13, marginBottom: Spacing.one },
   moduleCard: { marginBottom: Spacing.two },
+  moduleLine: { flexDirection: 'row', alignItems: 'stretch', gap: Spacing.one },
+  moduleDoc: { width: TouchTarget, borderRadius: 14, backgroundColor: Brand.greenTint, alignItems: 'center', justifyContent: 'center' },
   moduleRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f5f6f8', borderRadius: 14, padding: Spacing.three, gap: Spacing.three },
   moduleContent: {
     backgroundColor: '#ffffff',
@@ -377,7 +469,7 @@ const styles = StyleSheet.create({
   moduleTitle: { flex: 1, fontSize: 15, fontWeight: '600', color: '#111' },
   moduleDuration: { fontSize: 12, color: '#666', marginTop: 1 },
   priceTag: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#fff4d6', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4 },
-  priceTagText: { color: '#9a6700', fontSize: 12, fontWeight: '700' },
+  priceTagText: { color: '#8a5c00', fontSize: 12, fontWeight: '700' },
   ownedTag: { backgroundColor: Brand.greenTint, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
   ownedTagText: { color: Brand.green, fontSize: 11, fontWeight: '700' },
   documentRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f5f6f8', borderRadius: 14, padding: Spacing.three, marginBottom: Spacing.two, gap: Spacing.three },
@@ -386,16 +478,17 @@ const styles = StyleSheet.create({
   lockedNote: { color: '#666', fontSize: 12, textAlign: 'center', marginTop: Spacing.three },
   startButton: { marginTop: Spacing.four },
   video: { width: '100%', height: 220, borderRadius: 14, backgroundColor: '#000' },
-  quizBackRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, marginBottom: Spacing.three },
-  quizBackLabel: { fontSize: 15, fontWeight: '700', color: Brand.green },
+  quizBackRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, minHeight: TouchTarget, marginBottom: Spacing.two },
+  quizBackLabel: { flex: 1, fontSize: 15, fontWeight: '700', color: Brand.green },
   quizProgress: { fontSize: 13, color: '#666', marginBottom: Spacing.one },
   quizQuestion: { fontSize: 17, fontWeight: '700', color: '#111', marginBottom: Spacing.three },
   quizOption: { backgroundColor: '#f5f6f8', borderRadius: 12, padding: Spacing.three, marginBottom: Spacing.two, borderWidth: 1.5, borderColor: 'transparent' },
   quizOptionCorrect: { borderColor: Brand.green, backgroundColor: Brand.greenSoft },
   quizOptionWrong: { borderColor: Brand.danger, backgroundColor: '#fbeceb' },
+  quizVerdict: { fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 2 },
   quizOptionText: { fontSize: 15, color: '#111' },
   quizResultCard: { alignItems: 'center', backgroundColor: Brand.greenSoft, borderRadius: 16, padding: Spacing.four },
-  quizResultScore: { fontSize: 32, fontWeight: '800', color: Brand.green },
+  quizResultScore: { fontSize: 32, lineHeight: 40, fontWeight: '800', color: Brand.green },
   quizResultLabel: { fontSize: 14, color: '#333', marginTop: Spacing.one },
   quizSaveNote: { fontSize: 12, color: '#666', marginTop: Spacing.two },
 });

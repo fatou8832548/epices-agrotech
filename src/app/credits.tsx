@@ -1,19 +1,19 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Platform, RefreshControl, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, Platform, RefreshControl, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { GhostButton } from '@/components/ui/ghost-button';
 import { PrimaryButton } from '@/components/ui/primary-button';
-import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { FormScrollView, Screen, ScreenHeader } from '@/components/ui/screen';
 import { SignInPrompt } from '@/components/ui/sign-in-prompt';
 import { ErrorState, Skeleton } from '@/components/ui/states';
-import { Brand, Spacing } from '@/constants/theme';
+import { Brand, Spacing, TouchTarget } from '@/constants/theme';
 import { ICON } from '@/constants/icons';
 import { useCreditSettings, usePendingPurchases, useRefreshAfterCredits } from '@/hooks/queries';
-import { cancelPurchase, getWaveLink, setPurchaseReference, startWavePurchase } from '@/lib/api/credits';
+import { cancelPurchase, getPurchase, getWaveLink, setPurchaseReference, startWavePurchase } from '@/lib/api/credits';
 import type { CreditPurchase } from '@/lib/api/types';
 import { errorMessage } from '@/lib/errors';
 import { useAuth } from '@/providers/auth-provider';
@@ -41,6 +41,8 @@ export default function CreditsScreen() {
   const [selected, setSelected] = useState<number | null>(10);
   const [custom, setCustom] = useState('');
   const [busy, setBusy] = useState(false);
+  const [busyPurchase, setBusyPurchase] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [confirmedBanner, setConfirmedBanner] = useState<string | null>(null);
   const previousIds = useRef<string[] | null>(null);
 
@@ -54,17 +56,29 @@ export default function CreditsScreen() {
     }, []),
   );
 
-  // Une demande qui quitte la liste « en attente » = paiement confirmé côté serveur.
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.allSettled([pending.refetch(), settings.refetch(), refreshCredits()]);
+    setRefreshing(false);
+  };
+
+  // Une demande qui quitte la liste « en attente » a été confirmée ou refusée : on vérifie avant de l'annoncer.
   const pendingList = pending.data;
   useEffect(() => {
     if (!pendingList) return;
     const ids = pendingList.map((p) => p.id);
     const prev = previousIds.current;
     previousIds.current = ids;
-    if (prev && prev.some((id) => !ids.includes(id))) {
-      void refreshCredits();
-      setConfirmedBanner('Paiement confirmé : tes crédits ont été ajoutés.');
-    }
+    const gone = prev?.filter((id) => !ids.includes(id)) ?? [];
+    if (!gone.length) return;
+    void refreshCredits();
+    Promise.all(gone.map(getPurchase))
+      .then((purchases) => {
+        if (purchases.some((p) => p?.validated)) setConfirmedBanner('Paiement confirmé : tes crédits ont été ajoutés.');
+      })
+      .catch(() => {
+        /* réseau faible : le solde rafraîchi fait foi */
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingList]);
 
@@ -73,38 +87,66 @@ export default function CreditsScreen() {
   const credits = custom.trim() ? (Number.isFinite(customValue) ? customValue : 0) : selected ?? 0;
   const validCredits = credits >= 1 && credits <= 100000;
 
-  const pay = () => {
-    if (!rate || !validCredits) return;
+  const startPayment = async () => {
+    setBusy(true);
+    try {
+      const { url } = await startWavePurchase(credits);
+      await pending.refetch();
+      await openWave(url);
+    } catch (e) {
+      Alert.alert('Paiement impossible', errorMessage(e));
+      void pending.refetch();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pay = async () => {
+    if (!rate || !validCredits || busy) return;
+    let purchases = pendingList;
+    if (!purchases) {
+      setBusy(true);
+      purchases = (await pending.refetch()).data;
+      setBusy(false);
+    }
+    // Sans la liste des demandes en cours, impossible d'exclure un double paiement.
+    if (!purchases) {
+      Alert.alert('Paiement impossible', 'Tes paiements en attente n\'ont pas pu être vérifiés. Vérifie ta connexion, puis réessaie.');
+      return;
+    }
+    const amount = credits * rate;
+    const waiting = purchases.find((p) => p.credits === credits && p.amount_fcfa === amount);
+    if (waiting) {
+      Alert.alert(
+        'Paiement déjà en attente',
+        `Tu as déjà une demande pour ${credits} crédits (${fcfa(amount)}). Si tu l'as payée, attends sa confirmation : ne paie pas deux fois.`,
+        [
+          { text: 'Fermer', style: 'cancel' },
+          { text: 'Nouvelle demande', onPress: () => void startPayment() },
+          { text: 'Reprendre ce paiement', onPress: () => void resume(waiting) },
+        ],
+      );
+      return;
+    }
     Alert.alert(
       'Récapitulatif',
-      `${credits} crédits\nMontant à payer : ${fcfa(credits * rate)}\nPaiement par Wave.\n\nLes crédits sont ajoutés dès que Wave confirme le paiement.`,
+      `${credits} crédits\nMontant à payer : ${fcfa(amount)}\nPaiement par Wave.\n\nLes crédits sont ajoutés dès que Wave confirme le paiement.`,
       [
         { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Payer avec Wave',
-          onPress: async () => {
-            setBusy(true);
-            try {
-              const { url } = await startWavePurchase(credits);
-              await pending.refetch();
-              await openWave(url);
-            } catch (e) {
-              Alert.alert('Paiement impossible', errorMessage(e));
-              void pending.refetch();
-            } finally {
-              setBusy(false);
-            }
-          },
-        },
+        { text: 'Payer avec Wave', onPress: () => void startPayment() },
       ],
     );
   };
 
   const resume = async (p: CreditPurchase) => {
+    if (busyPurchase) return;
+    setBusyPurchase(p.id);
     try {
       await openWave((await getWaveLink(p.id)).url);
     } catch (e) {
       Alert.alert('Paiement impossible', errorMessage(e));
+    } finally {
+      setBusyPurchase(null);
     }
   };
 
@@ -126,24 +168,15 @@ export default function CreditsScreen() {
       },
     ]);
 
-  const sendReference = (p: CreditPurchase) => {
-    if (Platform.OS === 'ios') {
-      Alert.prompt('Référence Wave', 'Saisis la référence de la transaction (reçue par SMS / dans Wave).', async (text) => {
-        try {
-          await setPurchaseReference(p.id, text ?? '');
-          await pending.refetch();
-        } catch (e) {
-          Alert.alert('Erreur', errorMessage(e));
-        }
-      });
-    } else {
-      setRefFor(p.id);
-    }
-  };
   const [refFor, setRefFor] = useState<string | null>(null);
   const [refText, setRefText] = useState('');
   const saveReference = async () => {
-    if (!refFor) return;
+    if (!refFor || busyPurchase) return;
+    if (refText.trim().length < 4) {
+      Alert.alert('Référence trop courte', 'Recopie la référence de transaction reçue par SMS ou affichée dans Wave.');
+      return;
+    }
+    setBusyPurchase(refFor);
     try {
       await setPurchaseReference(refFor, refText);
       setRefFor(null);
@@ -151,6 +184,8 @@ export default function CreditsScreen() {
       await pending.refetch();
     } catch (e) {
       Alert.alert('Erreur', errorMessage(e));
+    } finally {
+      setBusyPurchase(null);
     }
   };
 
@@ -158,7 +193,7 @@ export default function CreditsScreen() {
     return (
       <Screen>
         <ScreenHeader title="Mes crédits" />
-        <View style={{ marginTop: Spacing.four }}>
+        <View style={{ marginTop: Spacing.two }}>
           <SignInPrompt text="Crée un compte ou connecte-toi pour acheter des crédits et débloquer les modules payants." />
         </View>
       </Screen>
@@ -168,11 +203,9 @@ export default function CreditsScreen() {
   return (
     <Screen>
       <ScreenHeader title="Mes crédits" />
-      <ScrollView
+      <FormScrollView
         contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={pending.isRefetching} onRefresh={() => { void pending.refetch(); void refreshCredits(); }} tintColor={Brand.green} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Brand.green} colors={[Brand.green]} />}>
         <View style={styles.balanceCard}>
           <ThemedText style={styles.balanceLabel}>Solde actuel</ThemedText>
           <ThemedText style={styles.balanceValue}>{profile?.credit_balance ?? '—'}</ThemedText>
@@ -181,7 +214,7 @@ export default function CreditsScreen() {
         </View>
 
         {confirmedBanner ? (
-          <Animated.View entering={FadeInDown} style={styles.successBanner}>
+          <Animated.View entering={FadeInDown} style={styles.successBanner} accessibilityLiveRegion="polite">
             <SymbolView tintColor={Brand.green} name={ICON.check} size={18} />
             <ThemedText style={styles.successText}>{confirmedBanner}</ThemedText>
           </Animated.View>
@@ -200,14 +233,15 @@ export default function CreditsScreen() {
                 {p.payment_reference ? <ThemedText style={styles.pendingText}>Référence : {p.payment_reference}</ThemedText> : null}
                 {refFor === p.id ? (
                   <View style={{ gap: Spacing.two }}>
-                    <TextInput style={styles.input} placeholder="Référence de transaction Wave" placeholderTextColor="#999" value={refText} onChangeText={setRefText} autoCapitalize="characters" />
-                    <PrimaryButton title="Envoyer la référence" onPress={saveReference} />
+                    <TextInput autoFocus accessibilityLabel="Référence de transaction Wave" style={styles.input} placeholder="Référence reçue par SMS ou dans Wave" placeholderTextColor="#707070" value={refText} onChangeText={setRefText} autoCapitalize="characters" />
+                    <PrimaryButton title="Envoyer la référence" onPress={saveReference} loading={busyPurchase === p.id} />
+                    <GhostButton title="Fermer" onPress={() => { setRefFor(null); setRefText(''); }} />
                   </View>
                 ) : (
                   <View style={styles.pendingActions}>
-                    <TouchableOpacity onPress={() => resume(p)}><ThemedText style={styles.action}>Payer</ThemedText></TouchableOpacity>
-                    <TouchableOpacity onPress={() => sendReference(p)}><ThemedText style={styles.action}>J'ai payé</ThemedText></TouchableOpacity>
-                    <TouchableOpacity onPress={() => cancel(p)}><ThemedText style={[styles.action, { color: Brand.danger }]}>Annuler</ThemedText></TouchableOpacity>
+                    <TouchableOpacity style={styles.actionButton} disabled={!!busyPurchase} accessibilityRole="button" onPress={() => resume(p)}><ThemedText style={styles.action}>Payer</ThemedText></TouchableOpacity>
+                    <TouchableOpacity style={styles.actionButton} disabled={!!busyPurchase} accessibilityRole="button" onPress={() => { setRefText(p.payment_reference ?? ''); setRefFor(p.id); }}><ThemedText style={styles.action}>J'ai payé</ThemedText></TouchableOpacity>
+                    <TouchableOpacity style={styles.actionButton} disabled={!!busyPurchase} accessibilityRole="button" onPress={() => cancel(p)}><ThemedText style={[styles.action, { color: Brand.danger }]}>Annuler</ThemedText></TouchableOpacity>
                   </View>
                 )}
               </View>
@@ -218,7 +252,7 @@ export default function CreditsScreen() {
         <ThemedText style={styles.sectionTitle}>Acheter des crédits</ThemedText>
         {settings.isLoading ? (
           <Skeleton style={{ height: 160 }} />
-        ) : settings.error ? (
+        ) : settings.error && !rate ? (
           <ErrorState error={settings.error} onRetry={settings.refetch} />
         ) : rate ? (
           <>
@@ -230,6 +264,8 @@ export default function CreditsScreen() {
                     <TouchableOpacity
                       style={[styles.pack, active && styles.packActive]}
                       onPress={() => { setSelected(n); setCustom(''); }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${n} crédits, ${fcfa(n * rate)}`}
                       accessibilityState={{ selected: active }}>
                       <ThemedText style={[styles.packCredits, active && { color: Brand.green }]}>{n}</ThemedText>
                       <ThemedText style={styles.packUnit}>crédits</ThemedText>
@@ -242,8 +278,9 @@ export default function CreditsScreen() {
             <ThemedText style={styles.fieldLabel}>Ou un autre montant (en crédits)</ThemedText>
             <TextInput
               style={styles.input}
+              accessibilityLabel="Autre montant en crédits"
               placeholder="Ex. 15"
-              placeholderTextColor="#999"
+              placeholderTextColor="#707070"
               keyboardType="number-pad"
               value={custom}
               onChangeText={(t) => setCustom(t.replace(/[^0-9]/g, ''))}
@@ -260,7 +297,7 @@ export default function CreditsScreen() {
               </View>
             </View>
 
-            <PrimaryButton title="Payer avec Wave" color={Brand.wave} onPress={pay} disabled={!validCredits} loading={busy} />
+            <PrimaryButton title="Payer avec Wave" color={Brand.wave} textColor={Brand.onWave} onPress={pay} disabled={!validCredits} loading={busy} />
             <ThemedText style={styles.help}>
               Tu es redirigé vers Wave pour payer. Le solde est mis à jour automatiquement après confirmation du paiement.
             </ThemedText>
@@ -268,17 +305,17 @@ export default function CreditsScreen() {
         ) : null}
 
         <GhostButton title="Historique des transactions" icon={ICON.history} onPress={() => router.push('/historique')} style={{ marginTop: Spacing.three }} />
-      </ScrollView>
+      </FormScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: Spacing.two, paddingBottom: Spacing.six, gap: Spacing.three },
+  content: { paddingTop: Spacing.two, paddingBottom: Spacing.five, gap: Spacing.three },
   balanceCard: { backgroundColor: Brand.green, borderRadius: 20, padding: Spacing.four, alignItems: 'center' },
-  balanceLabel: { color: '#d7efda', fontSize: 13 },
+  balanceLabel: { color: '#ffffff', fontSize: 13 },
   balanceValue: { color: '#fff', fontSize: 52, fontWeight: '800', lineHeight: 60 },
-  balanceUnit: { color: '#d7efda', fontSize: 14 },
+  balanceUnit: { color: '#ffffff', fontSize: 14 },
   rate: { color: '#fff', fontSize: 12, marginTop: Spacing.two, opacity: 0.9 },
   successBanner: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center', backgroundColor: Brand.greenSoft, borderRadius: 12, padding: Spacing.three },
   successText: { flex: 1, color: Brand.green, fontWeight: '600' },
@@ -286,17 +323,18 @@ const styles = StyleSheet.create({
   pendingCard: { backgroundColor: '#fff8e5', borderRadius: 14, padding: Spacing.three, gap: Spacing.one + 2 },
   pendingTitle: { fontWeight: '700', color: '#7a5200' },
   pendingText: { fontSize: 12, color: '#7a5200', lineHeight: 17 },
-  pendingActions: { flexDirection: 'row', gap: Spacing.four, marginTop: Spacing.one },
+  pendingActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
+  actionButton: { minHeight: TouchTarget, minWidth: TouchTarget, justifyContent: 'center', paddingRight: Spacing.two },
   action: { color: Brand.green, fontWeight: '700' },
   packs: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   packWrap: { width: '31%', flexGrow: 1 },
   pack: { backgroundColor: '#f5f6f8', borderRadius: 14, paddingVertical: Spacing.three, alignItems: 'center', borderWidth: 2, borderColor: 'transparent' },
   packActive: { borderColor: Brand.green, backgroundColor: Brand.greenSoft },
-  packCredits: { fontSize: 24, fontWeight: '800', color: '#111' },
+  packCredits: { fontSize: 24, lineHeight: 30, fontWeight: '800', color: '#111' },
   packUnit: { fontSize: 11, color: '#666' },
   packPrice: { fontSize: 12, fontWeight: '700', color: '#333', marginTop: 4 },
   fieldLabel: { fontSize: 13, color: '#666', marginBottom: -Spacing.one },
-  input: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e0e0e0', borderRadius: 10, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two + 2, fontSize: 15, color: '#111' },
+  input: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#8a8a8a', borderRadius: 10, minHeight: TouchTarget, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two + 2, fontSize: 16, color: '#111' },
   recap: { backgroundColor: '#f5f6f8', borderRadius: 14, padding: Spacing.three, gap: Spacing.two },
   recapRow: { flexDirection: 'row', justifyContent: 'space-between' },
   recapLabel: { color: '#666' },

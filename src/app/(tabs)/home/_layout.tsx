@@ -1,5 +1,8 @@
 import { Stack } from 'expo-router';
 
+/** Garde la page d'accueil de l'onglet sous un écran ouvert directement : le retour y mène toujours. */
+export const unstable_settings = { initialRouteName: 'index' };
+
 export default function HomeStackLayout() {
   return (
     <Stack screenOptions={{ headerShown: false }}>

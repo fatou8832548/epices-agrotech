@@ -17,23 +17,24 @@ export default function FormationsScreen() {
 
   return (
     <Screen tabs>
-      <ScreenHeader title="Formations" subtitle="Apprenez à transformer vos fruits" hideBack right={<CreditChip />} />
+      <ScreenHeader title="Formations" subtitle="Apprends à transformer tes fruits" hideBack right={<CreditChip />} />
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Brand.green} />}>
         {isLoading ? (
           <ListSkeleton rows={4} height={96} />
-        ) : error ? (
+        ) : error && !data ? (
           <ErrorState error={error} onRetry={refetch} />
         ) : !data?.length ? (
           <EmptyState title="Aucune formation pour l'instant" text="De nouvelles formations arrivent bientôt." icon={ICON.book} />
         ) : (
           data.map((f, i) => (
-            <Animated.View key={f.id} entering={FadeInDown.delay(i * 60)}>
+            <Animated.View key={f.id} entering={FadeInDown.delay(Math.min(i, 8) * 60)}>
               <TouchableOpacity
                 style={styles.card}
                 activeOpacity={0.85}
+                accessibilityRole="button"
                 onPress={() => router.push({ pathname: '/formations/[slug]', params: { slug: f.slug } })}>
                 <View style={styles.icon}>
                   <SymbolView tintColor={Brand.green} name={ICON.book} size={22} />
@@ -49,7 +50,7 @@ export default function FormationsScreen() {
                     {f.price_credits > 0 ? (
                       <>
                         <View style={[styles.tag, styles.tagPaid]}>
-                          <ThemedText style={[styles.tagText, { color: '#9a6700' }]}>{f.price_credits} crédits</ThemedText>
+                          <ThemedText style={[styles.tagText, { color: '#8a5c00' }]}>{f.price_credits} crédits</ThemedText>
                         </View>
                         {f.free_modules > 0 ? (
                           <View style={styles.tag}>
@@ -77,7 +78,7 @@ export default function FormationsScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: Spacing.three, paddingBottom: 120, gap: Spacing.two },
+  content: { paddingTop: Spacing.two, paddingBottom: Spacing.four, gap: Spacing.two },
   card: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, backgroundColor: '#f5f6f8', borderRadius: 16, padding: Spacing.three },
   icon: { width: 44, height: 44, borderRadius: 22, backgroundColor: Brand.greenTint, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 16, fontWeight: '700', color: '#111' },
@@ -85,5 +86,5 @@ const styles = StyleSheet.create({
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: Spacing.one + 2 },
   tag: { backgroundColor: Brand.greenTint, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2 },
   tagPaid: { backgroundColor: '#fff4d6' },
-  tagText: { fontSize: 11, fontWeight: '700' },
+  tagText: { fontSize: 12, lineHeight: 18, fontWeight: '700' },
 });

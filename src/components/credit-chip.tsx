@@ -16,6 +16,8 @@ export function CreditChip() {
     <TouchableOpacity
       style={styles.chip}
       onPress={() => router.push('/credits')}
+      hitSlop={4}
+      accessibilityRole="button"
       accessibilityLabel={`Solde : ${profile.credit_balance} crédits. Acheter des crédits`}>
       <SymbolView tintColor={Brand.green} name={ICON.coin} size={16} />
       <ThemedText style={styles.text}>{profile.credit_balance}</ThemedText>
@@ -24,6 +26,6 @@ export function CreditChip() {
 }
 
 const styles = StyleSheet.create({
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Brand.greenSoft, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Brand.greenSoft, borderRadius: 20, minHeight: 40, paddingHorizontal: 12 },
   text: { color: Brand.green, fontWeight: '800', fontSize: 14 },
 });

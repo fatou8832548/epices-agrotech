@@ -9,7 +9,7 @@ import { GhostButton } from '@/components/ui/ghost-button';
 import { PrimaryButton } from '@/components/ui/primary-button';
 import { Screen, ScreenHeader } from '@/components/ui/screen';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states';
-import { Brand, Spacing } from '@/constants/theme';
+import { Brand, Spacing, TouchTarget } from '@/constants/theme';
 import { ICON } from '@/constants/icons';
 import { useProjectSummaries } from '@/hooks/queries';
 import { deleteMyAccount } from '@/lib/api/profile';
@@ -70,11 +70,10 @@ export default function ProfilScreen() {
     { label: 'Mes favoris', icon: ICON.heart, onPress: () => router.push('/favoris'), auth: true },
     { label: 'Mes informations', icon: ICON.person, onPress: () => router.push('/mes-informations'), auth: true },
     { label: 'Sécurité', icon: ICON.shield, onPress: () => router.push('/securite'), auth: true },
-    { label: 'Notifications', icon: ICON.bell, onPress: () => Alert.alert('Notifications', "Tu n'as aucune notification pour l'instant.") },
     {
       label: 'Aide et support',
       icon: ICON.help,
-      onPress: () => Alert.alert('Aide et support', 'Une question sur ton compte, un paiement ou un module ? Contacte l\'équipe Épices Agrotech en indiquant l\'email de ton compte.'),
+      onPress: () => Alert.alert('Aide et support', 'Une question sur ton compte, un paiement ou un module ? Contacte l\'équipe Épices Agrotech en indiquant le numéro de téléphone de ton compte.'),
     },
     {
       label: 'À propos',
@@ -95,9 +94,9 @@ export default function ProfilScreen() {
           <ThemedText style={styles.name}>{profile?.full_name || (session ? 'Utilisateur' : 'Visiteur')}</ThemedText>
           <ThemedText style={styles.email}>{profile?.phone ? formatPhone(profile.phone) : (profile?.contact_email ?? profile?.email ?? (session ? '' : 'Non connecté'))}</ThemedText>
           {session ? (
-            <TouchableOpacity style={styles.balancePill} onPress={() => router.push('/credits')}>
+            <TouchableOpacity accessibilityRole="button" style={styles.balancePill} onPress={() => router.push('/credits')}>
               <SymbolView tintColor={Brand.green} name={ICON.coin} size={16} />
-              <ThemedText style={styles.balanceText}>{profile?.credit_balance ?? 0} crédits · Acheter</ThemedText>
+              <ThemedText style={styles.balanceText}>{profile?.credit_balance ?? '—'} crédits · Acheter</ThemedText>
             </TouchableOpacity>
           ) : (
             <View style={{ width: '100%', gap: Spacing.two }}>
@@ -112,12 +111,17 @@ export default function ProfilScreen() {
             <ThemedText style={styles.sectionTitle}>Mes projets enregistrés</ThemedText>
             {projects.isLoading ? (
               <Skeleton style={{ height: 72 }} />
-            ) : projects.error ? (
+            ) : projects.error && !projects.data ? (
               <ErrorState error={projects.error} onRetry={projects.refetch} />
             ) : projects.data?.length ? (
               <View style={{ gap: Spacing.two }}>
                 {projects.data.map((p) => (
-                  <View key={p.id} style={styles.projectRow}>
+                  <TouchableOpacity
+                    key={p.id}
+                    style={styles.projectRow}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    onPress={() => router.navigate({ pathname: '/mes-projets', params: { slug: p.formation_slug } })}>
                     <View style={styles.projectIcon}><SymbolView tintColor={Brand.green} name={ICON.chart} size={18} /></View>
                     <View style={{ flex: 1 }}>
                       <ThemedText style={styles.projectName}>{p.formation_subtitle}</ThemedText>
@@ -126,7 +130,8 @@ export default function ProfilScreen() {
                       </ThemedText>
                       {p.quantity_sold !== null ? <ThemedText style={styles.projectMeta}>Quantité vendue : {formatAmount(p.quantity_sold)}</ThemedText> : null}
                     </View>
-                  </View>
+                    <SymbolView tintColor="#999" name={ICON.chevronRight} size={16} />
+                  </TouchableOpacity>
                 ))}
               </View>
             ) : (
@@ -137,7 +142,7 @@ export default function ProfilScreen() {
 
         <View style={styles.menuList}>
           {items.map((item) => (
-            <TouchableOpacity key={item.label} style={styles.menuRow} activeOpacity={0.7} onPress={item.onPress}>
+            <TouchableOpacity accessibilityRole="button" key={item.label} style={styles.menuRow} activeOpacity={0.7} onPress={item.onPress}>
               <View style={styles.menuIcon}><SymbolView tintColor={Brand.green} name={item.icon} size={18} /></View>
               <ThemedText style={styles.menuLabel}>{item.label}</ThemedText>
               <SymbolView tintColor="#999" name={ICON.chevronRight} size={16} />
@@ -147,11 +152,11 @@ export default function ProfilScreen() {
 
         {session ? (
           <>
-            <TouchableOpacity style={styles.logoutRow} activeOpacity={0.7} onPress={confirmSignOut}>
+            <TouchableOpacity accessibilityRole="button" style={styles.logoutRow} activeOpacity={0.7} onPress={confirmSignOut}>
               <SymbolView tintColor={Brand.danger} name={ICON.logout} size={18} />
               <ThemedText style={styles.logoutLabel}>Se déconnecter</ThemedText>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.logoutRow} activeOpacity={0.7} onPress={confirmDelete} disabled={busy}>
+            <TouchableOpacity accessibilityRole="button" style={styles.logoutRow} activeOpacity={0.7} onPress={confirmDelete} disabled={busy}>
               <SymbolView tintColor={Brand.danger} name={ICON.trash} size={18} />
               <ThemedText style={styles.logoutLabel}>Supprimer mon compte</ThemedText>
             </TouchableOpacity>
@@ -163,12 +168,12 @@ export default function ProfilScreen() {
 }
 
 const styles = StyleSheet.create({
-  scrollContent: { paddingTop: Spacing.two, paddingBottom: 140, gap: Spacing.two },
+  scrollContent: { paddingTop: Spacing.two, paddingBottom: Spacing.four, gap: Spacing.two },
   headerCard: { backgroundColor: Brand.greenSoft, borderRadius: 18, padding: Spacing.four, alignItems: 'center', gap: Spacing.one },
   avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: Brand.greenTint, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.one },
-  name: { fontSize: 20, fontWeight: '700', color: '#111' },
+  name: { fontSize: 20, lineHeight: 26, textAlign: 'center', fontWeight: '700', color: '#111' },
   email: { color: '#666', marginBottom: Spacing.two },
-  balancePill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8 },
+  balancePill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 24, minHeight: TouchTarget, paddingHorizontal: Spacing.three },
   balanceText: { color: Brand.green, fontWeight: '700' },
   sectionTitle: { fontSize: 18, fontWeight: '700', color: '#111', marginTop: Spacing.three },
   projectRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, backgroundColor: '#f5f6f8', borderRadius: 14, padding: Spacing.three },

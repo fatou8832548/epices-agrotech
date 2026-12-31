@@ -25,19 +25,20 @@ export default function FavorisScreen() {
         <SignInPrompt text="Connecte-toi pour retrouver tes produits favoris." />
       ) : isLoading ? (
         <ListSkeleton rows={4} />
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorState error={error} onRetry={refetch} />
       ) : (
         <FlatList
           data={data}
           keyExtractor={(p) => p.id}
+          showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingVertical: Spacing.three, gap: Spacing.two, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { void refetch(); }} tintColor={Brand.green} />}
           ListEmptyComponent={<EmptyState title="Aucun favori" text="Touche le cœur sur une fiche produit pour l'ajouter ici." icon={ICON.heart} />}
           renderItem={({ item }) => {
             const photo = mediaUrl(item.photo_path);
             return (
-              <TouchableOpacity style={styles.row} onPress={() => router.push({ pathname: '/home/product-detail', params: { slug: item.slug } })}>
+              <TouchableOpacity style={styles.row} accessibilityRole="button" accessibilityLabel={item.name} onPress={() => router.push({ pathname: '/produit', params: { slug: item.slug } })}>
                 <View style={styles.thumb}>
                   {photo ? <ExpoImage source={photo} style={{ width: '100%', height: '100%' }} contentFit="cover" /> : <SymbolView tintColor={Brand.green} name={PRODUCT_ICONS[item.icon]} size={22} />}
                 </View>

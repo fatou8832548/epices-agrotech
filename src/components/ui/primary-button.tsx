@@ -1,19 +1,21 @@
-import { ActivityIndicator, StyleSheet, TouchableOpacity, ViewStyle } from 'react-native';
+import { ActivityIndicator, StyleProp, StyleSheet, TouchableOpacity, ViewStyle } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Brand } from '@/constants/theme';
+import { Brand, TouchTarget } from '@/constants/theme';
 
 type Props = {
   title: string;
   onPress?: () => void;
-  style?: ViewStyle | ViewStyle[];
+  style?: StyleProp<ViewStyle>;
   disabled?: boolean;
   loading?: boolean;
   /** Couleur de fond alternative (ex. bleu Wave). */
   color?: string;
+  /** Couleur du texte, à préciser si le fond est clair. */
+  textColor?: string;
 };
 
-export function PrimaryButton({ title, onPress, style, disabled, loading, color }: Props) {
+export function PrimaryButton({ title, onPress, style, disabled, loading, color, textColor = '#fff' }: Props) {
   const inactive = disabled || loading;
   return (
     <TouchableOpacity
@@ -22,11 +24,12 @@ export function PrimaryButton({ title, onPress, style, disabled, loading, color 
       activeOpacity={0.85}
       disabled={inactive}
       accessibilityRole="button"
+      accessibilityLabel={title}
       accessibilityState={{ disabled: !!inactive, busy: !!loading }}>
       {loading ? (
-        <ActivityIndicator color="#fff" />
+        <ActivityIndicator color={textColor} />
       ) : (
-        <ThemedText type="smallBold" style={styles.text}>
+        <ThemedText type="smallBold" style={[styles.text, { color: textColor }]}>
           {title}
         </ThemedText>
       )}
@@ -37,7 +40,8 @@ export function PrimaryButton({ title, onPress, style, disabled, loading, color 
 const styles = StyleSheet.create({
   button: {
     backgroundColor: Brand.green,
-    height: 48,
+    minHeight: TouchTarget,
+    paddingVertical: 10,
     justifyContent: 'center',
     paddingHorizontal: 20,
     borderRadius: 12,
@@ -45,5 +49,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   buttonDisabled: { opacity: 0.5 },
-  text: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  text: { fontSize: 16, lineHeight: 22, fontWeight: '700', textAlign: 'center' },
 });

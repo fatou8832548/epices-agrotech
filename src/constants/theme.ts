@@ -52,11 +52,14 @@ export const Fonts = Platform.select({
 });
 
 export const Brand = {
-  green: '#1b8a2a',
+  /** 5,2:1 sur blanc : lisible en texte comme en fond de bouton (WCAG AA). */
+  green: '#187d26',
   greenSoft: '#f1f7ef',
   greenTint: '#e6f4ea',
   danger: '#c0392b',
   wave: '#1dc8ff',
+  /** Texte sur fond Wave (le blanc y est illisible). */
+  onWave: '#06283d',
 } as const;
 
 export const Spacing = {
@@ -69,5 +72,6 @@ export const Spacing = {
   six: 64,
 } as const;
 
-export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
+/** Taille minimale d'une zone tactile (48 dp Android, 44 pt iOS). */
+export const TouchTarget = 48;
 export const MaxContentWidth = 800;

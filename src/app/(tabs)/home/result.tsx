@@ -1,14 +1,13 @@
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { PrimaryButton } from '@/components/ui/primary-button';
-import { BottomTabInset, Spacing } from '@/constants/theme';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { Brand, Spacing } from '@/constants/theme';
 import { Image as ExpoImage } from 'expo-image';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 
 import { GhostButton } from '@/components/ui/ghost-button';
 import { useFruit, usePreparation } from '@/hooks/queries';
@@ -28,17 +27,23 @@ export default function ResultScreen() {
   const queryClient = useQueryClient();
   const preparation = usePreparation(params.scanId);
   const status = preparation.data?.status;
+  const imagesPending = preparation.data?.images_pending ?? 0;
   const slug = preparation.data?.slug || params.fruitSlug || undefined;
-  const { data: fruit } = useFruit(slug);
+  const { data: fruit, isFetching: fruitFetching, isError: fruitFailed, refetch: refetchFruit } = useFruit(slug);
 
-  // Fiche prête : on relit la matière et ses produits, que la version en cache ne contient pas encore.
+  // Fiche prête, ou nouvelle photo : on relit la matière et ses produits, que la version en cache ne contient pas encore.
   useEffect(() => {
     if (status === 'ready' && slug) void queryClient.invalidateQueries({ queryKey: keys.fruit(slug) });
-  }, [status, slug, queryClient]);
+  }, [status, slug, imagesPending, queryClient]);
 
   const preparing = preparation.isLoading || status === 'running';
-  const failed = !preparing && status !== 'ready';
   const hasProducts = !!fruit?.products.length;
+  // Fiche prête côté serveur mais lecture ratée ou liste vide : sans message, le bouton resterait grisé sans explication.
+  const failed = !preparing && !fruitFetching && !hasProducts;
+  const retry = () => {
+    if (status !== 'ready') void preparation.refetch();
+    if (slug) void refetchFruit();
+  };
 
   const name = fruit?.name || params.name || 'Matière inconnue';
   const scientificName = fruit?.scientific_name || params.scientificName || '';
@@ -51,115 +56,101 @@ export default function ResultScreen() {
   if (fruit?.key_info.length) keyInfo = fruit.key_info;
 
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Retour" style={styles.backButton}>
-            <SymbolView
-              tintColor="#1b8a2a"
-              name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-              size={22}
-            />
-          </TouchableOpacity>
-          <ThemedText style={styles.headerTitle}>Résultats de l'identification</ThemedText>
+    <Screen tabs>
+      <ScreenHeader title="Résultat de l'identification" />
+
+      <ScrollView style={{ width: '100%' }} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <View style={styles.card}>
+          <View style={styles.imageWrapper}>
+            {params.image ? (
+              <ExpoImage source={params.image} style={styles.image} contentFit="cover" />
+            ) : (
+              <View style={[styles.image, styles.imagePlaceholder]}>
+                <SymbolView tintColor="#999" name={{ ios: 'photo', android: 'image', web: 'image' }} size={36} />
+              </View>
+            )}
+            <View style={styles.badge}>
+              <SymbolView tintColor="#fff" name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={16} />
+            </View>
+          </View>
+
+          <ThemedText style={styles.cardLabel}>Matière première identifiée</ThemedText>
+          <ThemedText style={styles.cardName}>{name}</ThemedText>
+          {scientificName ? <ThemedText style={styles.cardScientific}>({scientificName})</ThemedText> : null}
         </View>
 
-        <ScrollView style={{ width: '100%' }} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.card}>
-            <View style={styles.imageWrapper}>
-              {params.image ? (
-                <ExpoImage source={params.image} style={styles.image} contentFit="cover" />
-              ) : (
-                <View style={[styles.image, styles.imagePlaceholder]}>
-                  <SymbolView tintColor="#999" name={{ ios: 'photo', android: 'image', web: 'image' }} size={36} />
+        {fruit?.description ? (
+          <>
+            <ThemedText style={styles.sectionTitle}>Description</ThemedText>
+            <ThemedText style={styles.description}>{fruit.description}</ThemedText>
+          </>
+        ) : null}
+
+        {fruit?.nutrition.length ? (
+          <>
+            <ThemedText style={styles.sectionTitle}>Valeurs nutritionnelles (pour 100 g)</ThemedText>
+            <View style={styles.infoList}>
+              {fruit.nutrition.map((row, index) => (
+                <View key={index} style={styles.nutritionRow}>
+                  <ThemedText style={styles.nutritionLabel}>{row.label}</ThemedText>
+                  <ThemedText style={styles.nutritionValue}>{row.value}</ThemedText>
                 </View>
-              )}
-              <View style={styles.badge}>
-                <SymbolView tintColor="#fff" name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={16} />
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        <ThemedText style={styles.sectionTitle}>Informations clés</ThemedText>
+
+        <View style={styles.infoList}>
+          {keyInfo.length ? (
+            keyInfo.map((info, index) => (
+              <View key={index} style={styles.infoRow}>
+                <SymbolView tintColor={Brand.green} name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={16} />
+                <ThemedText style={styles.infoText}>{info}</ThemedText>
               </View>
-            </View>
+            ))
+          ) : (
+            <ThemedText style={styles.infoText}>Aucune information disponible.</ThemedText>
+          )}
+        </View>
 
-            <ThemedText style={styles.cardLabel}>Matière première identifiée</ThemedText>
-            <ThemedText style={styles.cardName}>{name}</ThemedText>
-            {scientificName ? <ThemedText style={styles.cardScientific}>({scientificName})</ThemedText> : null}
+        <PrimaryButton
+          title="Voir les produits possibles"
+          disabled={!hasProducts}
+          onPress={() => router.push({ pathname: '/home/products', params: { slug } })}
+          style={styles.primaryButton}
+        />
+        {preparing ? (
+          <View style={styles.preparing}>
+            <ActivityIndicator color={Brand.green} />
+            <ThemedText style={styles.notInCatalog}>
+              {hasProducts ? 'Recherche d’autres produits…' : 'Préparation des produits et des procédés, une à deux minutes…'}
+            </ThemedText>
           </View>
-
-          {fruit?.description ? (
-            <>
-              <ThemedText style={styles.sectionTitle}>Description</ThemedText>
-              <ThemedText style={styles.description}>{fruit.description}</ThemedText>
-            </>
-          ) : null}
-
-          {fruit?.nutrition.length ? (
-            <>
-              <ThemedText style={styles.sectionTitle}>Valeurs nutritionnelles (pour 100 g)</ThemedText>
-              <View style={styles.infoList}>
-                {fruit.nutrition.map((row, index) => (
-                  <View key={index} style={styles.nutritionRow}>
-                    <ThemedText style={styles.nutritionLabel}>{row.label}</ThemedText>
-                    <ThemedText style={styles.nutritionValue}>{row.value}</ThemedText>
-                  </View>
-                ))}
-              </View>
-            </>
-          ) : null}
-
-          <ThemedText style={styles.sectionTitle}>Informations clés</ThemedText>
-
-          <View style={styles.infoList}>
-            {keyInfo.length ? (
-              keyInfo.map((info, index) => (
-                <View key={index} style={styles.infoRow}>
-                  <SymbolView tintColor="#1b8a2a" name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={16} />
-                  <ThemedText style={styles.infoText}>{info}</ThemedText>
-                </View>
-              ))
-            ) : (
-              <ThemedText style={styles.infoText}>Aucune information disponible.</ThemedText>
-            )}
+        ) : failed ? (
+          <View style={styles.preparing}>
+            <ThemedText style={styles.notInCatalog}>
+              {status === 'hidden'
+                ? "Cette matière n'est pas disponible."
+                : status === 'ready' && !fruitFailed
+                  ? "Aucun produit n'est encore publié pour cette matière."
+                  : "Les produits n'ont pas pu être chargés. Vérifie ta connexion et réessaie."}
+            </ThemedText>
+            {status !== 'hidden' && (params.scanId || slug) ? (
+              <GhostButton title="Réessayer" onPress={retry} style={{ width: 180 }} />
+            ) : null}
           </View>
-
-          <PrimaryButton
-            title="Voir les produits possibles"
-            disabled={!hasProducts}
-            onPress={() => router.push({ pathname: '/home/products', params: { slug } })}
-            style={styles.primaryButton}
-          />
-          {preparing ? (
-            <View style={styles.preparing}>
-              <ActivityIndicator color="#1b8a2a" />
-              <ThemedText style={styles.notInCatalog}>
-                {hasProducts ? 'Recherche d’autres produits…' : 'Préparation des produits et des procédés, une à deux minutes…'}
-              </ThemedText>
-            </View>
-          ) : failed && !hasProducts ? (
-            <View style={styles.preparing}>
-              <ThemedText style={styles.notInCatalog}>
-                {status === 'hidden'
-                  ? "Cette matière n'est pas disponible."
-                  : "Les produits n'ont pas pu être préparés. Réessaie plus tard."}
-              </ThemedText>
-              {status !== 'hidden' && params.scanId ? (
-                <GhostButton title="Réessayer" onPress={() => { void preparation.refetch(); }} style={{ width: 180 }} />
-              ) : null}
-            </View>
-          ) : null}
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+        ) : null}
+      </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#ffffff' },
-  safeArea: { flex: 1, width: '100%', paddingHorizontal: Spacing.four, paddingBottom: BottomTabInset },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginTop: Spacing.two },
-  backButton: { padding: Spacing.one, marginRight: Spacing.one },
-  headerTitle: { color: '#1b8a2a', fontSize: 20, fontWeight: '700', flexShrink: 1 },
-  scrollContent: { paddingBottom: 120, alignItems: 'center' },
+  scrollContent: { paddingBottom: Spacing.four, alignItems: 'center' },
   card: {
-    marginTop: Spacing.four,
+    marginTop: Spacing.three,
     width: '100%',
     backgroundColor: '#f1f7ef',
     borderRadius: 16,
@@ -190,7 +181,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#1b8a2a',
+    backgroundColor: Brand.green,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
@@ -203,8 +194,10 @@ const styles = StyleSheet.create({
   },
   cardName: {
     marginTop: Spacing.one,
-    color: '#1b8a2a',
+    color: Brand.green,
     fontSize: 26,
+    lineHeight: 33,
+    textAlign: 'center',
     fontWeight: '700',
   },
   cardScientific: {
@@ -217,6 +210,7 @@ const styles = StyleSheet.create({
     marginTop: Spacing.four,
     width: '100%',
     fontSize: 20,
+    lineHeight: 26,
     fontWeight: '700',
     color: '#111',
   },

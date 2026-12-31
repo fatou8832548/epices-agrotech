@@ -8,6 +8,7 @@ import { PrimaryButton } from '@/components/ui/primary-button';
 import { Brand, Spacing } from '@/constants/theme';
 import { ICON } from '@/constants/icons';
 import { errorMessage, isNetworkError } from '@/lib/errors';
+import { useAuth } from '@/providers/auth-provider';
 
 /** Bloc gris qui pulse : état de chargement. */
 export function Skeleton({ style }: { style?: ViewStyle }) {
@@ -21,7 +22,7 @@ export function Skeleton({ style }: { style?: ViewStyle }) {
 
 export function ListSkeleton({ rows = 4, height = 64 }: { rows?: number; height?: number }) {
   return (
-    <View style={{ gap: Spacing.two }} accessibilityLabel="Chargement">
+    <View style={{ gap: Spacing.two }} accessible accessibilityRole="progressbar" accessibilityLabel="Chargement">
       {Array.from({ length: rows }, (_, i) => (
         <Skeleton key={i} style={{ height }} />
       ))}
@@ -41,6 +42,13 @@ export function ErrorState({ error, onRetry }: { error?: unknown; onRetry?: () =
       {onRetry ? <PrimaryButton title="Réessayer" onPress={onRetry} style={styles.button} /> : null}
     </Animated.View>
   );
+}
+
+/** Connecté, mais le profil (nom, solde) n'a pas pu être lu : réseau faible au démarrage. */
+export function ProfileUnavailable() {
+  const { loading, refreshProfile } = useAuth();
+  if (loading) return <ListSkeleton rows={3} />;
+  return <ErrorState error="Ton profil n'a pas pu être chargé. Vérifie ta connexion Internet, puis réessaie." onRetry={() => void refreshProfile()} />;
 }
 
 export function EmptyState({
