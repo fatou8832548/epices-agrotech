@@ -4,11 +4,22 @@ import { getFavoriteIds, getFavoriteProducts, getFruitBySlug, getProduct, setFav
 import { getCreditSettings, getHistory, getPendingPurchases } from '@/lib/api/credits';
 import { getFormation, getFormations, hasProjectAccess } from '@/lib/api/formations';
 import { getProject, getProjectSummaries } from '@/lib/api/projects';
+import { prepareMaterial } from '@/lib/api/scan';
 import { keys } from '@/lib/query-client';
 import { useAuth } from '@/providers/auth-provider';
 
 export const useFruit = (slug?: string) =>
   useQuery({ queryKey: keys.fruit(slug ?? ''), queryFn: () => getFruitBySlug(slug!), enabled: !!slug });
+
+/** Prépare la fiche d'une matière scannée ; réinterroge le serveur tant que la génération est en cours. */
+export const usePreparation = (scanId?: string) =>
+  useQuery({
+    queryKey: keys.preparation(scanId ?? ''),
+    queryFn: () => prepareMaterial(scanId!),
+    enabled: !!scanId,
+    staleTime: Infinity,
+    refetchInterval: (query) => (query.state.data?.status === 'running' ? 4000 : false),
+  });
 
 export const useProduct = (slug?: string) =>
   useQuery({ queryKey: keys.product(slug ?? ''), queryFn: () => getProduct(slug!), enabled: !!slug });

@@ -40,7 +40,9 @@ export default function ProductDetailScreen() {
   };
 
   const photo = mediaUrl(product?.photo_path);
-  const hasProcess = !!product && (product.fabrication_steps.length || product.parameters.length || product.conservation_tips.length);
+  const tabItems = product
+    ? { Fabrication: product.fabrication_steps, Paramètres: product.parameters, Conservation: product.conservation_tips }[activeTab]
+    : [];
 
   return (
     <Screen style={{ paddingBottom: BottomTabInset }}>
@@ -52,7 +54,7 @@ export default function ProductDetailScreen() {
           {photo ? (
             <ExpoImage source={photo} style={styles.productPhoto} contentFit="cover" />
           ) : (
-            <SymbolView tintColor={Brand.green} name={product ? PRODUCT_ICONS[product.icon] : ICON.bag} size={18} />
+            <SymbolView tintColor={Brand.green} name={product ? PRODUCT_ICONS[product.icon] ?? ICON.bag : ICON.bag} size={18} />
           )}
         </View>
         <ThemedText style={styles.headerTitle} numberOfLines={1}>{product?.name ?? 'Produit'}</ThemedText>
@@ -81,7 +83,7 @@ export default function ProductDetailScreen() {
           </View>
 
           <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-            {!hasProcess ? (
+            {!tabItems.length ? (
               <ThemedText style={styles.emptyText}>Bientôt disponible pour ce produit.</ThemedText>
             ) : activeTab === 'Fabrication' ? (
               <>
@@ -99,8 +101,8 @@ export default function ProductDetailScreen() {
               </>
             ) : activeTab === 'Paramètres' ? (
               <View style={{ gap: Spacing.two }}>
-                {product.parameters.map((param) => (
-                  <View key={param.label} style={styles.paramRow}>
+                {product.parameters.map((param, index) => (
+                  <View key={index} style={styles.paramRow}>
                     <ThemedText style={styles.paramLabel}>{param.label}</ThemedText>
                     <ThemedText style={styles.paramValue}>{param.value}</ThemedText>
                   </View>

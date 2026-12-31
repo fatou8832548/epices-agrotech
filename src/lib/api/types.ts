@@ -1,17 +1,23 @@
-export type ProductIcon = 'drink' | 'jam' | 'dried' | 'powder' | 'syrup' | 'puree' | 'flower';
+export type ProductIcon = 'drink' | 'jam' | 'dried' | 'powder' | 'syrup' | 'puree' | 'flower' | 'oil' | 'fermented' | 'other';
 export type ChannelIcon = 'handshake' | 'store' | 'cart' | 'restaurant' | 'globe' | 'basket' | 'star';
 
 export type ProductSummary = { id: string; name: string; slug: string; icon: ProductIcon; photo_path: string | null };
+/** Ligne libellé / valeur : paramètres de fabrication, valeurs nutritionnelles. */
+export type LabelValue = { label: string; value: string };
 export type FruitWithProducts = {
   id: string;
   name: string;
   slug: string;
   scientific_name: string | null;
+  description: string;
+  key_info: string[];
+  /** Pour 100 g de matière brute. */
+  nutrition: LabelValue[];
   products: ProductSummary[];
 };
 export type ProductDetail = ProductSummary & {
   fabrication_steps: string[];
-  parameters: { label: string; value: string }[];
+  parameters: LabelValue[];
   conservation_tips: string[];
   formation: { slug: string; subtitle: string } | null;
 };

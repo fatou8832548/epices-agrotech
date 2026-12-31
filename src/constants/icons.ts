@@ -15,6 +15,9 @@ export const PRODUCT_ICONS: Record<ProductIcon, Name> = {
   syrup: sym('drop.fill', 'water_drop'),
   puree: sym('fork.knife', 'restaurant'),
   flower: sym('leaf.fill', 'eco'),
+  oil: sym('drop.circle.fill', 'opacity'),
+  fermented: sym('hourglass', 'hourglass_bottom'),
+  other: sym('shippingbox.fill', 'inventory_2'),
 };
 
 export const CHANNEL_ICONS: Record<ChannelIcon, Name> = {

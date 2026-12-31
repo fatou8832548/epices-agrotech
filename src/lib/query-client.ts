@@ -21,6 +21,7 @@ if (Platform.OS !== 'web') {
 /** Clés de requête centralisées pour invalider proprement. */
 export const keys = {
   fruit: (slug: string) => ['fruit', slug] as const,
+  preparation: (scanId: string) => ['preparation', scanId] as const,
   product: (slug: string) => ['product', slug] as const,
   formations: ['formations'] as const,
   formation: (slug: string) => ['formation', slug] as const,

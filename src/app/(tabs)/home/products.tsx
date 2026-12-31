@@ -29,7 +29,7 @@ export default function ProductsScreen() {
         ) : error ? (
           <ErrorState error={error} onRetry={refetch} />
         ) : !fruit || !fruit.products.length ? (
-          <EmptyState title="Aucun produit pour l'instant" text={`Aucun produit publié pour « ${fruit?.name ?? 'ce fruit'} ».`} />
+          <EmptyState title="Aucun produit pour l'instant" text={`Aucun produit publié pour « ${fruit?.name ?? 'cette matière'} ».`} />
         ) : (
           <View style={styles.grid}>
             {fruit.products.map((product, i) => {

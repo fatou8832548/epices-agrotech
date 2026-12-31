@@ -3,29 +3,52 @@ import { ThemedView } from '@/components/themed-view';
 import { PrimaryButton } from '@/components/ui/primary-button';
 import { BottomTabInset, Spacing } from '@/constants/theme';
 import { Image as ExpoImage } from 'expo-image';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useEffect } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { GhostButton } from '@/components/ui/ghost-button';
+import { useFruit, usePreparation } from '@/hooks/queries';
+import { keys } from '@/lib/query-client';
 
 export default function ResultScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     image?: string;
+    scanId?: string;
     name?: string;
     scientificName?: string;
     keyInfo?: string;
     fruitSlug?: string;
   }>();
 
-  const name = params.name || 'Produit inconnu';
-  const scientificName = params.scientificName || '';
+  const queryClient = useQueryClient();
+  const preparation = usePreparation(params.scanId);
+  const status = preparation.data?.status;
+  const slug = preparation.data?.slug || params.fruitSlug || undefined;
+  const { data: fruit } = useFruit(slug);
+
+  // Fiche prête : on relit la matière et ses produits, que la version en cache ne contient pas encore.
+  useEffect(() => {
+    if (status === 'ready' && slug) void queryClient.invalidateQueries({ queryKey: keys.fruit(slug) });
+  }, [status, slug, queryClient]);
+
+  const preparing = preparation.isLoading || status === 'running';
+  const failed = !preparing && status !== 'ready';
+  const hasProducts = !!fruit?.products.length;
+
+  const name = fruit?.name || params.name || 'Matière inconnue';
+  const scientificName = fruit?.scientific_name || params.scientificName || '';
   let keyInfo: string[] = [];
   try {
     keyInfo = params.keyInfo ? JSON.parse(params.keyInfo) : [];
   } catch {
     keyInfo = [];
   }
+  if (fruit?.key_info.length) keyInfo = fruit.key_info;
 
   return (
     <ThemedView style={styles.container}>
@@ -61,6 +84,27 @@ export default function ResultScreen() {
             {scientificName ? <ThemedText style={styles.cardScientific}>({scientificName})</ThemedText> : null}
           </View>
 
+          {fruit?.description ? (
+            <>
+              <ThemedText style={styles.sectionTitle}>Description</ThemedText>
+              <ThemedText style={styles.description}>{fruit.description}</ThemedText>
+            </>
+          ) : null}
+
+          {fruit?.nutrition.length ? (
+            <>
+              <ThemedText style={styles.sectionTitle}>Valeurs nutritionnelles (pour 100 g)</ThemedText>
+              <View style={styles.infoList}>
+                {fruit.nutrition.map((row, index) => (
+                  <View key={index} style={styles.nutritionRow}>
+                    <ThemedText style={styles.nutritionLabel}>{row.label}</ThemedText>
+                    <ThemedText style={styles.nutritionValue}>{row.value}</ThemedText>
+                  </View>
+                ))}
+              </View>
+            </>
+          ) : null}
+
           <ThemedText style={styles.sectionTitle}>Informations clés</ThemedText>
 
           <View style={styles.infoList}>
@@ -78,12 +122,28 @@ export default function ResultScreen() {
 
           <PrimaryButton
             title="Voir les produits possibles"
-            disabled={!params.fruitSlug}
-            onPress={() => router.push({ pathname: '/home/products', params: { slug: params.fruitSlug } })}
+            disabled={!hasProducts}
+            onPress={() => router.push({ pathname: '/home/products', params: { slug } })}
             style={styles.primaryButton}
           />
-          {!params.fruitSlug ? (
-            <ThemedText style={styles.notInCatalog}>Ce fruit n'est pas encore dans notre catalogue</ThemedText>
+          {preparing ? (
+            <View style={styles.preparing}>
+              <ActivityIndicator color="#1b8a2a" />
+              <ThemedText style={styles.notInCatalog}>
+                {hasProducts ? 'Recherche d’autres produits…' : 'Préparation des produits et des procédés, une à deux minutes…'}
+              </ThemedText>
+            </View>
+          ) : failed && !hasProducts ? (
+            <View style={styles.preparing}>
+              <ThemedText style={styles.notInCatalog}>
+                {status === 'hidden'
+                  ? "Cette matière n'est pas disponible."
+                  : "Les produits n'ont pas pu être préparés. Réessaie plus tard."}
+              </ThemedText>
+              {status !== 'hidden' && params.scanId ? (
+                <GhostButton title="Réessayer" onPress={() => { void preparation.refetch(); }} style={{ width: 180 }} />
+              ) : null}
+            </View>
           ) : null}
         </ScrollView>
       </SafeAreaView>
@@ -175,6 +235,18 @@ const styles = StyleSheet.create({
     color: '#333',
     lineHeight: 20,
   },
+  description: { marginTop: Spacing.two, width: '100%', color: '#333', lineHeight: 22 },
+  nutritionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+    paddingVertical: Spacing.two,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#d9e5d6',
+  },
+  nutritionLabel: { color: '#666' },
+  nutritionValue: { flex: 1, color: '#111', fontWeight: '600', textAlign: 'right' },
+  preparing: { alignItems: 'center', gap: Spacing.two, marginTop: Spacing.two },
   notInCatalog: { marginTop: Spacing.two, color: '#666', textAlign: 'center' },
   primaryButton: {
     marginTop: Spacing.four,

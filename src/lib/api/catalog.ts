@@ -4,7 +4,7 @@ import type { FruitWithProducts, ProductDetail } from './types';
 export async function getFruitBySlug(slug: string): Promise<FruitWithProducts | null> {
   const { data, error } = await supabase
     .from('fruits')
-    .select('id, name, slug, scientific_name, products(id, name, slug, icon, photo_path, sort_order, is_published)')
+    .select('id, name, slug, scientific_name, description, key_info, nutrition, products(id, name, slug, icon, photo_path, sort_order, is_published)')
     .eq('slug', slug)
     .maybeSingle();
   if (error) throw error;
@@ -12,7 +12,16 @@ export async function getFruitBySlug(slug: string): Promise<FruitWithProducts | 
   const products = ((data.products ?? []) as (FruitWithProducts['products'][number] & { sort_order: number; is_published: boolean })[])
     .filter((p) => p.is_published)
     .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
-  return { id: data.id, name: data.name, slug: data.slug, scientific_name: data.scientific_name, products };
+  return {
+    id: data.id,
+    name: data.name,
+    slug: data.slug,
+    scientific_name: data.scientific_name,
+    description: data.description ?? '',
+    key_info: data.key_info ?? [],
+    nutrition: data.nutrition ?? [],
+    products,
+  };
 }
 
 export async function getProduct(slug: string): Promise<ProductDetail | null> {

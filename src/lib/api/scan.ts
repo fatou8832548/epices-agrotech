@@ -15,6 +15,18 @@ export type ScanResult = {
 
 export class ScanError extends Error {}
 
+export type Preparation = { status: 'ready' | 'running' | 'failed' | 'limit' | 'hidden' | 'not_found'; slug: string | null };
+
+/**
+ * Demande la fiche complète de la matière scannée. Générée une seule fois par matière, puis lue en base :
+ * à rappeler tant que le statut est « running ».
+ */
+export async function prepareMaterial(scanId: string): Promise<Preparation> {
+  const { data, error } = await supabase.functions.invoke('recommend', { body: { scan_id: scanId } });
+  if (error) throw error;
+  return data as Preparation;
+}
+
 /** Envoie la photo (réduite) à l'Edge Function `scan` (identification IA + correspondance catalogue). */
 export async function scanImage(imageUri: string): Promise<ScanResult> {
   const resized = await ImageManipulator.manipulateAsync(imageUri, [{ resize: { width: 1024 } }], {
@@ -46,6 +58,7 @@ export async function scanImage(imageUri: string): Promise<ScanResult> {
   if (result.status >= 200 && result.status < 300 && body) return body as ScanResult;
   if (result.status === 429 && body?.error === 'rate_limited') throw new ScanError('Trop de scans, réessaie dans une minute.');
   if (result.status === 429) throw new ScanError("Quota quotidien de l'IA atteint. Réessaie plus tard ou demain.");
-  if (result.status === 400 && body?.message) throw new ScanError(body.message);
+  // 422 : photo analysée mais inexploitable (floue, matière douteuse, non agricole…)
+  if ((result.status === 400 || result.status === 422) && body?.message) throw new ScanError(body.message);
   throw new ScanError("L'analyse a échoué, réessaie.");
 }

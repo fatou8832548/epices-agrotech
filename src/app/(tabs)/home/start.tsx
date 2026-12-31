@@ -15,10 +15,10 @@ import { ScanError, scanImage, type ScanResult } from '@/lib/api/scan';
 import { errorMessage } from '@/lib/errors';
 
 const TIPS = [
-  'Photographie le fruit en pleine lumière, sans flash.',
-  'Cadre un seul type de fruit, bien visible et net.',
+  'Photographie la matière en pleine lumière, sans flash.',
+  'Cadre une seule matière, bien visible et nette.',
   'Évite les arrière-plans encombrés.',
-  'Rapproche-toi : le fruit doit remplir la moitié de la photo.',
+  'Rapproche-toi : la matière doit remplir la moitié de la photo.',
 ];
 
 export default function StartScreen() {
@@ -81,6 +81,7 @@ export default function StartScreen() {
       pathname: '/home/result',
       params: {
         image,
+        scanId: result.scan_id,
         name: result.name,
         scientificName: result.scientific_name ?? '',
         keyInfo: JSON.stringify(result.key_info ?? []),
